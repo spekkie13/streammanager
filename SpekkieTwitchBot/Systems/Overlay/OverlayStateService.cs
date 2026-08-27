@@ -293,9 +293,8 @@ public class OverlayStateService(
     {
         try
         {
-            string raw = await spotify.GetNowPlayingAsync(ct);
-            string[] parts = raw.Split(" by ", 2);
-            return (parts[0].Trim(), parts.Length > 1 ? parts[1].Trim() : "");
+            NowPlayingResult nowPlaying = await spotify.GetNowPlayingAsync(ct);
+            return (nowPlaying.Title, nowPlaying.Artist);
         }
         catch
         {

@@ -17,12 +17,10 @@ public class SpotifyFileWriter(ITextFileWriter fileWriter)
         fileWriter.Write(SpotifyFileReader.SpotifyAuthFilePath, json);
     }
 
-    public virtual void WriteSongFile(string text)
+    // Takes the two fields separately: callers used to hand over "<title> by <artist>" and this method
+    // split it back apart, which mangled any track whose own title contains " by ".
+    public virtual void WriteSongFile(string title, string artist)
     {
-        string[] parts = text.Split(" by ", 2);
-        string title = parts[0];
-        string artist = parts.Length > 1 ? parts[1] : "";
-
         fileWriter.Write($"{BaseDir}{OutputDir}{Path.DirectorySeparatorChar}currentTitle.txt", title);
         fileWriter.Write($"{BaseDir}{OutputDir}{Path.DirectorySeparatorChar}currentArtist.txt", artist);
     }

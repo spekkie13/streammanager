@@ -18,6 +18,10 @@ public sealed class SpotifyHostedService : BackgroundService
     private readonly Logger _Logger;
     private bool _FailureLogged;
     private bool _ReauthLogged;
+    // Both states persist for as long as the player is idle / Spotify is down, so log the transition
+    // rather than the state — otherwise a quiet evening fills the log with identical lines.
+    private bool _UnavailableLogged;
+    private bool _IdleLogged;
 
     public SpotifyHostedService(
         SpotifyService spotify,
@@ -97,28 +101,53 @@ public sealed class SpotifyHostedService : BackgroundService
     // Runs one poll and returns how long to wait before the next one (roughly the remaining track time).
     private async Task<int> TickAsync(CancellationToken stoppingToken)
     {
-        (CurrentlyPlaying? playable, FullTrack? song) = await _Spotify.GetCurrentPlayableAsync(stoppingToken).ConfigureAwait(false);
+        PlaybackSnapshot snapshot = await _Spotify.GetCurrentPlayableAsync(stoppingToken).ConfigureAwait(false);
+
+        // A failed lookup says nothing about what is playing, so leave the overlay showing the last
+        // known track instead of blanking it. Blanking on failure is what made a rate limit or an
+        // outage look identical to an idle player.
+        if (snapshot.Status == NowPlayingStatus.Unavailable)
+        {
+            if (!_UnavailableLogged)
+            {
+                _UnavailableLogged = true;
+                _Logger.LogError("[SPOTIFY-HOST] now-playing unavailable — keeping the last known track on the overlay.");
+            }
+
+            return (int)RetryDelay.TotalMilliseconds;
+        }
+
+        _UnavailableLogged = false;
+
+        NowPlayingResult nowPlaying = snapshot.ToNowPlaying();
+        FullTrack? song = snapshot.Track;
 
         // album art -> file
-        byte[]? artBytes = await _Spotify.GetCurrentAlbumArtBytesAsync(playable, stoppingToken).ConfigureAwait(false);
+        byte[]? artBytes = await _Spotify.GetCurrentAlbumArtBytesAsync(snapshot.Playable, stoppingToken).ConfigureAwait(false);
         if (artBytes is { Length: > 0 })
             _SpotifyFileWriter.WriteCurrentSongImage(artBytes);
 
         // wacht ongeveer tot track klaar is (maar met safety clamp)
-        int durationLeft = (song?.DurationMs ?? 10000) - (playable?.ProgressMs ?? 0);
+        int durationLeft = (song?.DurationMs ?? 10000) - (snapshot.Playable?.ProgressMs ?? 0);
         durationLeft = Math.Clamp(durationLeft, 2_000, 60_000); // min 2s, max 60s (voorkomt idiote delays)
 
         // now playing -> file
-        string nowPlaying = $"{song?.Name} by {GetArtists(song)}";
-        _SpotifyFileWriter.WriteSongFile(nowPlaying);
-        _SpotifyFileWriter.WriteNowPlayingHtml(song?.Name ?? "", GetArtists(song), durationLeft + 1000);
+        _SpotifyFileWriter.WriteSongFile(nowPlaying.Title, nowPlaying.Artist);
+        _SpotifyFileWriter.WriteNowPlayingHtml(nowPlaying.Title, nowPlaying.Artist, durationLeft + 1000);
+
+        if (!nowPlaying.IsPlaying)
+        {
+            if (!_IdleLogged)
+            {
+                _IdleLogged = true;
+                _Logger.LogInfo("[SPOTIFY-HOST] nothing playing (no active Spotify device) — overlay cleared.");
+            }
+        }
+        else
+        {
+            _IdleLogged = false;
+        }
 
         return durationLeft;
-    }
-
-    private static string GetArtists(FullTrack? song)
-    {
-        if (song?.Artists == null || song.Artists.Count == 0) return "";
-        return string.Join(" & ", song.Artists.Select(a => a.Name).Where(n => !string.IsNullOrWhiteSpace(n)));
     }
 }
