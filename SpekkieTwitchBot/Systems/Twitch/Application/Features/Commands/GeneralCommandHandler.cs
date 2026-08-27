@@ -40,6 +40,7 @@ public class GeneralCommandHandler(
             ["!queue"]      = spotifyCommandHandler.HandleGetQueueCommand,
             ["!sr"]         = t => spotifyCommandHandler.HandleSongRequestCommand(commandArgs, command.UserId, username, t),
             ["!playsong"]   = t => spotifyCommandHandler.HandlePlaySpecificSongCommand(commandArgs, username, t),
+            ["!spotifyhealth"] = t => spotifyCommandHandler.HandleSpotifyHealthCommand(username, t),
 
             ["!createredemption"] = _ => twitchCommandHandler.HandleCreateRedemptionCommand(commandArgs),
             ["!uptime"]           = twitchCommandHandler.HandleUptimeCommand,

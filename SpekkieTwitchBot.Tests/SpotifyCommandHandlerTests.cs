@@ -12,9 +12,91 @@ public class SpotifyCommandHandlerTests
     private readonly Mock<ISpotifyService> _Spotify = new();
     private readonly Mock<SpotifyFileWriter> _FileWriter = new(MockBehavior.Loose, null!);
     private readonly Mock<ITwitchChannelInfoClient> _ChannelInfo = new();
+    private readonly Mock<ILocalSpotifyClientProbe> _LocalProbe = new();
 
     private SpotifyCommandHandler CreateHandler() =>
-        new(_Spotify.Object, _FileWriter.Object, _ChannelInfo.Object);
+        new(_Spotify.Object, _FileWriter.Object, _ChannelInfo.Object, _LocalProbe.Object);
+
+    // ── HandleSpotifyHealthCommand ───────────────────────────────────────────
+
+    // The reply names an internal fault and tells someone to change a Spotify setting; viewers must
+    // not be able to summon that into chat.
+    [Theory]
+    [InlineData("randomviewer")]
+    [InlineData("moderator")]
+    public async Task SpotifyHealth_NonBroadcaster_IsRefusedWithoutCallingSpotify(string username)
+    {
+        string result = await CreateHandler().HandleSpotifyHealthCommand(username);
+
+        Assert.Contains("only available for the broadcaster", result);
+        _Spotify.Verify(s => s.GetNowPlayingAsync(It.IsAny<CancellationToken>()), Times.Never);
+        _LocalProbe.Verify(p => p.Probe(), Times.Never);
+    }
+
+    [Fact]
+    public async Task SpotifyHealth_BroadcasterNameIsCaseInsensitive()
+    {
+        _Spotify.Setup(s => s.GetNowPlayingAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new NowPlayingResult(NowPlayingStatus.Playing, "Behind", "Stormerz"));
+
+        string result = await CreateHandler().HandleSpotifyHealthCommand("ItsSpekkie");
+
+        Assert.DoesNotContain("only available", result);
+        Assert.Contains("Behind by Stormerz", result);
+    }
+
+    [Fact]
+    public async Task SpotifyHealth_Playing_ReportsOkAndSkipsTheLocalProbe()
+    {
+        _Spotify.Setup(s => s.GetNowPlayingAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new NowPlayingResult(NowPlayingStatus.Playing, "Behind", "Stormerz"));
+
+        string result = await CreateHandler().HandleSpotifyHealthCommand("itsspekkie");
+
+        Assert.Contains("Spotify OK", result);
+        // Nothing to reconcile when Spotify already says it is playing.
+        _LocalProbe.Verify(p => p.Probe(), Times.Never);
+    }
+
+    [Fact]
+    public async Task SpotifyHealth_IdleEverywhere_ReportsNothingPlaying()
+    {
+        _Spotify.Setup(s => s.GetNowPlayingAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(NowPlayingResult.NothingPlaying);
+        _LocalProbe.Setup(p => p.Probe()).Returns(new LocalSpotifyState(true, false, "Spotify Premium"));
+
+        string result = await CreateHandler().HandleSpotifyHealthCommand("itsspekkie");
+
+        Assert.Contains("Nothing playing", result);
+        Assert.DoesNotContain("Private session", result);
+    }
+
+    // The whole reason the command exists: chat can tell you the overlay is blank for a fixable reason.
+    [Fact]
+    public async Task SpotifyHealth_PlayingLocallyButInvisibleToApi_TellsTheBroadcasterTheFix()
+    {
+        _Spotify.Setup(s => s.GetNowPlayingAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(NowPlayingResult.NothingPlaying);
+        _LocalProbe.Setup(p => p.Probe()).Returns(new LocalSpotifyState(true, true, "Stormerz - Behind"));
+
+        string result = await CreateHandler().HandleSpotifyHealthCommand("itsspekkie");
+
+        Assert.Contains("not visible to the bot", result);
+        Assert.Contains("Private session", result);
+        Assert.Contains("Stormerz - Behind", result);
+    }
+
+    // A dead Spotify must not take the diagnostic command down with it.
+    [Fact]
+    public async Task SpotifyHealth_WhenTheLookupThrows_StillAnswers()
+    {
+        _Spotify.Setup(s => s.GetNowPlayingAsync(It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new HttpRequestException("boom"));
+
+        string result = await CreateHandler().HandleSpotifyHealthCommand("itsspekkie");
+
+        Assert.Contains("unavailable", result);
+    }
 
     // ── HandlePlaySpecificSongCommand ────────────────────────────────────────
 

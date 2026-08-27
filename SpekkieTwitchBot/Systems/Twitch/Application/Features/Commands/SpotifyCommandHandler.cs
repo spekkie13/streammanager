@@ -9,9 +9,15 @@ namespace SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands;
 public class SpotifyCommandHandler(
     ISpotifyService spotifyService,
     SpotifyFileWriter spotifyFileWriter,
-    ITwitchChannelInfoClient channelInfo)
+    ITwitchChannelInfoClient channelInfo,
+    ILocalSpotifyClientProbe localProbe)
     : ISpotifyCommandHandler
 {
+    private const string Broadcaster = "itsspekkie";
+
+    private static bool IsBroadcaster(string username) =>
+        username.Equals(Broadcaster, StringComparison.OrdinalIgnoreCase);
+
     private readonly HashSet<string> _SongRequestedThisStream = new(StringComparer.OrdinalIgnoreCase);
     private string? _CurrentStreamId;
 
@@ -98,9 +104,29 @@ public class SpotifyCommandHandler(
 
     public async Task<string> HandlePlaySpecificSongCommand(string song, string username, CancellationToken cancellationToken = default)
     {
-        if (!username.Equals("itsspekkie", StringComparison.CurrentCultureIgnoreCase)) return "This command is only available for the broadcaster.";
+        if (!IsBroadcaster(username)) return "This command is only available for the broadcaster.";
         bool success = await spotifyService.PlaySpecificSongAsync(song, cancellationToken);
         return success ? $"started song: {song}" : $"failed to start song: {song}";
+    }
+
+    // Answers with the same verdict as the health page, so chat and the dock can never disagree. It is
+    // the only way to tell "Spotify is paused" from "Spotify is playing but the bot cannot see it" —
+    // the private-session state, which otherwise just looks like an empty overlay.
+    public Task<string> HandleSpotifyHealthCommand(string username, CancellationToken cancellationToken = default)
+    {
+        if (!IsBroadcaster(username))
+            return Task.FromResult("This command is only available for the broadcaster.");
+
+        return AnswerOrExcuseAsync(async () =>
+        {
+            NowPlayingResult nowPlaying = await spotifyService.GetNowPlayingAsync(cancellationToken).ConfigureAwait(false);
+
+            // Only ask the local app when Spotify claims nothing is playing — the one case they can disagree.
+            LocalSpotifyState local = nowPlaying.IsPlaying ? LocalSpotifyState.Unknown : localProbe.Probe();
+            SpotifyHealthReport report = SpotifyDiagnosis.Evaluate(nowPlaying, local);
+
+            return $"{(report.Healthy ? "✅" : "⚠️")} {report.Headline} — {report.Detail}";
+        });
     }
 
     public async Task<string> HandleGetQueueCommand(CancellationToken cancellationToken = default)

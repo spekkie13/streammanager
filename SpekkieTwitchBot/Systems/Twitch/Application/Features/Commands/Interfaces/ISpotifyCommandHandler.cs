@@ -11,4 +11,5 @@ public interface ISpotifyCommandHandler
     Task<string> HandlePlaySpecificSongCommand(string song, string username, CancellationToken cancellationToken = default);
     Task<string> HandleGetQueueCommand(CancellationToken cancellationToken = default);
     Task<string> HandleSongRequestCommand(string input, string userId, string username, CancellationToken ct = default);
+    Task<string> HandleSpotifyHealthCommand(string username, CancellationToken cancellationToken = default);
 }
