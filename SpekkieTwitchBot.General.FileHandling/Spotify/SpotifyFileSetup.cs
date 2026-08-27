@@ -21,6 +21,8 @@ public class SpotifyFileSetup
         string artistDir = $"{BaseDir}{_OutputDir}{Path.DirectorySeparatorChar}currentArtist.txt";
         string pictureDir = $"{BaseDir}{_OutputDir}{Path.DirectorySeparatorChar}currentSong.png";
         string htmlDir = $"{BaseDir}{_OutputDir}{Path.DirectorySeparatorChar}nowplaying.html";
+        // Streamer-facing diagnostics, never a scene source — see WriteSpotifyHealthHtml.
+        string healthDir = $"{BaseDir}{_OutputDir}{Path.DirectorySeparatorChar}spotify-health.html";
 
         if (!_FileSetup.FileExists(titleDir))
             _FileSetup.CreateFile(titleDir);
@@ -33,5 +35,8 @@ public class SpotifyFileSetup
 
         if (!_FileSetup.FileExists(htmlDir))
             _FileSetup.CreateFile(htmlDir);
+
+        if (!_FileSetup.FileExists(healthDir))
+            _FileSetup.CreateFile(healthDir);
     }
 }

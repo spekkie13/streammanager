@@ -108,6 +108,58 @@ public class SpotifyFileWriter(ITextFileWriter fileWriter)
         writer.Write(html);
     }
 
+    // Deliberately a separate page from nowplaying.html: this one names faults and tells you to check a
+    // setting, which must never reach viewers. Add it as an OBS *browser dock* or open it on a second
+    // monitor — never as a scene source.
+    public virtual void WriteSpotifyHealthHtml(bool healthy, string headline, string detail, string checkedAt)
+    {
+        string safeHeadline = WebUtility.HtmlEncode(headline);
+        string safeDetail = WebUtility.HtmlEncode(detail);
+        string safeCheckedAt = WebUtility.HtmlEncode(checkedAt);
+        string accent = healthy ? "#3fb950" : "#f85149";
+        string icon = healthy ? "&#9679;" : "&#9888;";
+
+        string html = $$"""
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8">
+              <title>Spotify health</title>
+              <style>
+                * { margin: 0; padding: 0; box-sizing: border-box; }
+                body {
+                  background: #0d1117;
+                  color: #e6edf3;
+                  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+                  padding: 14px;
+                }
+                .row { display: flex; align-items: flex-start; gap: 10px; }
+                .icon { color: {{accent}}; font-size: 20px; line-height: 1.2; }
+                .headline { font-size: 15px; font-weight: 600; color: {{accent}}; }
+                .detail { font-size: 13px; color: #9da7b3; margin-top: 6px; line-height: 1.45; }
+                .stamp { font-size: 11px; color: #6e7681; margin-top: 10px; }
+              </style>
+            </head>
+            <body>
+              <div class="row">
+                <div class="icon">{{icon}}</div>
+                <div>
+                  <div class="headline">{{safeHeadline}}</div>
+                  <div class="detail">{{safeDetail}}</div>
+                  <div class="stamp">checked {{safeCheckedAt}}</div>
+                </div>
+              </div>
+              <script>setTimeout(() => location.reload(), 15000);</script>
+            </body>
+            </html>
+            """;
+
+        string path = $"{BaseDir}{OutputDir}{Path.DirectorySeparatorChar}spotify-health.html";
+        using FileStream fs = new(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+        using StreamWriter writer = new(fs);
+        writer.Write(html);
+    }
+
     public void WriteCurrentSongImage(byte[] imgBytes)
     {
         string imgPath = $"{BaseDir}{OutputDir}{Path.DirectorySeparatorChar}currentsong.png";

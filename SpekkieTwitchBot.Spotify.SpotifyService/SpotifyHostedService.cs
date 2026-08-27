@@ -15,22 +15,24 @@ public sealed class SpotifyHostedService : BackgroundService
 
     private readonly SpotifyService _Spotify;
     private readonly SpotifyFileWriter _SpotifyFileWriter;
+    private readonly ILocalSpotifyClientProbe _LocalProbe;
     private readonly Logger _Logger;
     private bool _FailureLogged;
     private bool _ReauthLogged;
-    // Both states persist for as long as the player is idle / Spotify is down, so log the transition
-    // rather than the state — otherwise a quiet evening fills the log with identical lines.
-    private bool _UnavailableLogged;
-    private bool _IdleLogged;
+    // Whatever Report() last said. Comparing headlines is what keeps a long idle stretch to one log
+    // line instead of one per poll.
+    private string _LastHeadline = "";
 
     public SpotifyHostedService(
         SpotifyService spotify,
         SpotifyFileWriter spotifyFileWriter,
         SpotifyFileSetup spotifyFileSetup,
+        ILocalSpotifyClientProbe localProbe,
         Logger logger)
     {
         _Spotify = spotify;
         _SpotifyFileWriter = spotifyFileWriter;
+        _LocalProbe = localProbe;
         _Logger = logger;
         _ = spotifyFileSetup; // resolved to run file setup on boot
     }
@@ -69,6 +71,11 @@ public sealed class SpotifyHostedService : BackgroundService
                         _Logger.LogError("[SPOTIFY-HOST] now-playing paused until Spotify is re-authorized.");
                     }
 
+                    ReportHealth(false, "Spotify re-authorization required",
+                        "The refresh token is no longer valid and retrying cannot fix it. Run " +
+                        "SpekkieTwitchBot.Spotify.SpotifyService/Tools/Reauth-Spotify.ps1 — the new token is " +
+                        "picked up automatically, no restart needed.");
+
                     durationLeft = (int)ReauthPollDelay.TotalMilliseconds;
                 }
                 catch (Exception ex)
@@ -102,24 +109,17 @@ public sealed class SpotifyHostedService : BackgroundService
     private async Task<int> TickAsync(CancellationToken stoppingToken)
     {
         PlaybackSnapshot snapshot = await _Spotify.GetCurrentPlayableAsync(stoppingToken).ConfigureAwait(false);
+        NowPlayingResult nowPlaying = snapshot.ToNowPlaying();
 
         // A failed lookup says nothing about what is playing, so leave the overlay showing the last
         // known track instead of blanking it. Blanking on failure is what made a rate limit or an
         // outage look identical to an idle player.
         if (snapshot.Status == NowPlayingStatus.Unavailable)
         {
-            if (!_UnavailableLogged)
-            {
-                _UnavailableLogged = true;
-                _Logger.LogError("[SPOTIFY-HOST] now-playing unavailable — keeping the last known track on the overlay.");
-            }
-
+            Report(nowPlaying, LocalSpotifyState.Unknown);
             return (int)RetryDelay.TotalMilliseconds;
         }
 
-        _UnavailableLogged = false;
-
-        NowPlayingResult nowPlaying = snapshot.ToNowPlaying();
         FullTrack? song = snapshot.Track;
 
         // album art -> file
@@ -135,19 +135,40 @@ public sealed class SpotifyHostedService : BackgroundService
         _SpotifyFileWriter.WriteSongFile(nowPlaying.Title, nowPlaying.Artist);
         _SpotifyFileWriter.WriteNowPlayingHtml(nowPlaying.Title, nowPlaying.Artist, durationLeft + 1000);
 
-        if (!nowPlaying.IsPlaying)
-        {
-            if (!_IdleLogged)
-            {
-                _IdleLogged = true;
-                _Logger.LogInfo("[SPOTIFY-HOST] nothing playing (no active Spotify device) — overlay cleared.");
-            }
-        }
-        else
-        {
-            _IdleLogged = false;
-        }
+        // Only consult the local app when Spotify claims nothing is playing — that is the only case
+        // the two can disagree about, and the probe costs a process enumeration.
+        Report(nowPlaying, nowPlaying.IsPlaying ? LocalSpotifyState.Unknown : _LocalProbe.Probe());
 
         return durationLeft;
+    }
+
+    private void Report(NowPlayingResult nowPlaying, LocalSpotifyState local)
+    {
+        SpotifyHealthReport report = SpotifyDiagnosis.Evaluate(nowPlaying, local);
+
+        // Each state persists for as long as it lasts, so log the transition rather than the state —
+        // otherwise a quiet evening fills the log with identical lines.
+        if (report.Headline != _LastHeadline)
+        {
+            _LastHeadline = report.Headline;
+            if (report.Error is not null) _Logger.LogError(report.Error);
+            if (report.Info is not null) _Logger.LogInfo(report.Info);
+        }
+
+        ReportHealth(report.Healthy, report.Headline, report.Detail);
+    }
+
+    private void ReportHealth(bool healthy, string headline, string detail)
+    {
+        try
+        {
+            _SpotifyFileWriter.WriteSpotifyHealthHtml(
+                healthy, headline, detail, DateTime.Now.ToString("HH:mm:ss"));
+        }
+        catch (Exception ex)
+        {
+            // Diagnostics must never take the poller down with them.
+            _Logger.LogError($"[SPOTIFY-HOST] could not write the health page: {ex.Message}");
+        }
     }
 }

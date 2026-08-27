@@ -269,6 +269,10 @@ public static class Program
                 services.AddSingleton<SpotifySearchService>();
                 services.AddSingleton<ISpotifySearchService>(sp => sp.GetRequiredService<SpotifySearchService>());
 
+                // Reads the local Spotify app's window title so the poller can tell a genuinely paused
+                // player apart from one that is playing but not publishing to Spotify Connect.
+                services.AddSingleton<ILocalSpotifyClientProbe, LocalSpotifyClientProbe>();
+
                 // Spotify core
                 services.AddSingleton<SpotifyService>();
                 services.AddSingleton<ISpotifyService>(sp => sp.GetRequiredService<SpotifyService>());
