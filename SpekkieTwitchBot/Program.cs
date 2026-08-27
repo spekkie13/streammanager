@@ -34,6 +34,9 @@ using SpekkieTwitchBot.Systems.Overlay;
 using SpekkieClassLibrary.Events;
 using SpekkieTwitchBot.Systems.OBS.Websocket;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands.Interfaces;
+using SpekkieClassLibrary.Health;
+using SpekkieTwitchBot.General.FileHandling.Health;
+using SpekkieTwitchBot.Systems.Health;
 using SpotifyAuthService;
 using WebsocketClient = Websocket.Client.WebsocketClient;
 
@@ -272,6 +275,13 @@ public static class Program
                 services.AddSingleton<SpotifyService>();
                 services.AddSingleton<ISpotifyService>(sp => sp.GetRequiredService<SpotifyService>());
                 services.AddHostedService<SpotifyHostedService>();
+
+                // -----------------------
+                // Health dock
+                // -----------------------
+                services.AddSingleton<IHealthRegistry, HealthRegistry>();
+                services.AddSingleton<HealthDockWriter>();
+                services.AddHostedService<HealthDockService>();
                 
                 // -----------------------
                 // EventSub

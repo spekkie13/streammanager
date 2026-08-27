@@ -1,3 +1,4 @@
+using SpekkieClassLibrary.Health;
 using SpekkieClassLibrary.Twitch;
 using SpekkieClassLibrary.Twitch.Events.ChannelPoint;
 using SpekkieTwitchBot.General.FileHandling;
@@ -16,7 +17,8 @@ public sealed class TwitchIrcChatClient : ITwitchChat
     private readonly ITwitchAuthTokenProvider _Tokens;
     private readonly ChannelPointsFeature _ChannelPoints;
     private readonly Logger _Log;
-    
+    private readonly IHealthRegistry _Health;
+
     private TwitchGeneralFile? _Identity;
 
     private string _Oauth = "";
@@ -31,16 +33,26 @@ public sealed class TwitchIrcChatClient : ITwitchChat
         TwitchIrcWebSocketTransport transport,
         ChannelPointsFeature channelPoints,
         ITwitchAuthTokenProvider tokens,
+        IHealthRegistry health,
         Logger log)
     {
         _Transport = transport;
         _Tokens = tokens;
         _ChannelPoints = channelPoints;
+        _Health = health;
         _Log = log;
 
         _Transport.OnRawLine += HandleRawLineAsync;
-        _Transport.OnError += ex => _Log.LogError($"[IRC] {ex}");
-        _Transport.OnDisconnected += reason => _Log.LogWarning($"[IRC] Disconnected: {reason}");
+        _Transport.OnError += ex =>
+        {
+            _Log.LogError($"[IRC] {ex}");
+            _Health.Report(HealthComponents.TwitchChat, HealthState.Down, $"Connection error: {ex.Message}");
+        };
+        _Transport.OnDisconnected += reason =>
+        {
+            _Log.LogWarning($"[IRC] Disconnected: {reason}");
+            _Health.Report(HealthComponents.TwitchChat, HealthState.Down, $"Disconnected: {reason}");
+        };
     }
 
 
@@ -53,6 +65,7 @@ public sealed class TwitchIrcChatClient : ITwitchChat
         await _Transport.SendRawAsync("CAP REQ :twitch.tv/tags twitch.tv/commands twitch.tv/membership", ct)
             .ConfigureAwait(false);
         await _Transport.SendRawAsync($"JOIN #{_Channel}", ct).ConfigureAwait(false);
+        _Health.Report(HealthComponents.TwitchChat, HealthState.Ok, $"Joined #{_Channel} as {_Bot}.");
     }
 
 

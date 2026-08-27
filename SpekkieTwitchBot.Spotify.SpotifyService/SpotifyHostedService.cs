@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Hosting;
+using SpekkieClassLibrary.Health;
 using SpekkieClassLibrary.Spotify.Song;
 using SpekkieTwitchBot.General.FileHandling;
 using SpekkieTwitchBot.General.FileHandling.General;
@@ -16,6 +17,7 @@ public sealed class SpotifyHostedService : BackgroundService
     private readonly SpotifyService _Spotify;
     private readonly SpotifyFileWriter _SpotifyFileWriter;
     private readonly ILocalSpotifyClientProbe _LocalProbe;
+    private readonly IHealthRegistry _Health;
     private readonly Logger _Logger;
     private bool _FailureLogged;
     private bool _ReauthLogged;
@@ -28,11 +30,13 @@ public sealed class SpotifyHostedService : BackgroundService
         SpotifyFileWriter spotifyFileWriter,
         SpotifyFileSetup spotifyFileSetup,
         ILocalSpotifyClientProbe localProbe,
+        IHealthRegistry health,
         Logger logger)
     {
         _Spotify = spotify;
         _SpotifyFileWriter = spotifyFileWriter;
         _LocalProbe = localProbe;
+        _Health = health;
         _Logger = logger;
         _ = spotifyFileSetup; // resolved to run file setup on boot
     }
@@ -158,8 +162,17 @@ public sealed class SpotifyHostedService : BackgroundService
         ReportHealth(report.Healthy, report.Headline, report.Detail);
     }
 
+    // Publishes to both surfaces: the Spotify page and the bot-wide dock. Every path that knows
+    // something about Spotify's state goes through here, including the re-auth branch.
     private void ReportHealth(bool healthy, string headline, string detail)
     {
+        // The poll interval tracks the remaining track time and is clamped to 60s, so silence past
+        // twice that means the poller itself has stopped rather than the player being quiet.
+        _Health.Report(HealthComponents.Spotify,
+            healthy ? HealthState.Ok : HealthState.Down,
+            headline == "Spotify OK" ? detail : $"{headline} — {detail}",
+            TimeSpan.FromMinutes(2));
+
         try
         {
             _SpotifyFileWriter.WriteSpotifyHealthHtml(

@@ -1,3 +1,4 @@
+using SpekkieClassLibrary.Health;
 using System.Globalization;
 using Microsoft.Extensions.Hosting;
 using Newtonsoft.Json;
@@ -21,6 +22,7 @@ public class WarService(
     WarStatus warStatus,
     IStreamEventBus eventBus,
     Logger logger,
+    IHealthRegistry health,
     IFeatureFlagService featureFlags)
     : BackgroundService, IWarService
 {
@@ -100,16 +102,28 @@ public class WarService(
             if (string.IsNullOrEmpty(clanTag))
             {
                 logger.LogWarning("[CoC] Clan tag is empty — skipping war fetch");
+                health.Report(HealthComponents.ClashApi, HealthState.Degraded,
+                    "No clan tag configured — war fetch skipped.", TimeSpan.FromMinutes(2));
                 return;
             }
 
             RunTimeWar? runTimeWar = await client.FetchWar(clanTag);
             if (runTimeWar != null)
                 await ProcessWar(runTimeWar);
+
+            // The war poll runs on a 15s loop, so silence past a couple of minutes means the loop has
+            // stopped rather than the clan simply not being in war.
+            health.Report(HealthComponents.ClashApi, HealthState.Ok,
+                runTimeWar == null ? "Reachable, no war data returned." : "Reachable.",
+                TimeSpan.FromMinutes(2));
         }
         catch (Exception e)
         {
             logger.LogError(e.StackTrace ?? e.Message);
+            // The CoC API key is IP-bound, so this trips whenever the home IP changes — a failure that
+            // otherwise only shows up as a stale war overlay.
+            health.Report(HealthComponents.ClashApi, HealthState.Down,
+                $"Fetch failed: {e.Message}", TimeSpan.FromMinutes(2));
         }
     }
 

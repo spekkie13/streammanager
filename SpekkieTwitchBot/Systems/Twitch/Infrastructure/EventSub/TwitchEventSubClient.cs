@@ -1,3 +1,4 @@
+using SpekkieClassLibrary.Health;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
@@ -15,6 +16,7 @@ public class TwitchEventSubClient : ITwitchEvents
     private readonly ITwitchAuthTokenProvider _Tokens;
     private readonly ICustomTwitchHttpClient _Http;
     private readonly EventSubWebSocketClient _Ws;
+    private readonly IHealthRegistry _Health;
     private readonly Uri _DefaultUri;
 
     private string? _ChannelId;
@@ -32,12 +34,14 @@ public class TwitchEventSubClient : ITwitchEvents
         ITwitchAuthTokenProvider tokens,
         ICustomTwitchHttpClient http,
         EventSubWebSocketClient ws,
+        IHealthRegistry health,
         IConfiguration configuration)
     {
         _Log = log;
         _Tokens = tokens;
         _Http = http;
         _Ws = ws;
+        _Health = health;
 
         string url = configuration["EventSub:WebSocketUrl"] ?? "wss://eventsub.wss.twitch.tv/ws";
         _DefaultUri = new Uri(url);
@@ -82,6 +86,8 @@ public class TwitchEventSubClient : ITwitchEvents
         {
             TimeSpan delay = NextReconnectDelay();
             _Log.LogWarning($"[EventSub] Reconnect scheduled in {delay.TotalMilliseconds:0}ms");
+            _Health.Report(HealthComponents.EventSub, HealthState.Degraded,
+                $"Reconnecting (attempt {_ReconnectAttempt}) — follows, subs and cheers may be missed.");
             await Task.Delay(delay, _RunCt).ConfigureAwait(false);
             await _Ws.ConnectAsync(_ReconnectUri, _RunCt).ConfigureAwait(false);
         }, _RunCt);
@@ -116,6 +122,7 @@ public class TwitchEventSubClient : ITwitchEvents
                     .GetString()!;
 
                 _Log.LogInfo($"[EventSub] session_welcome session_id={sessionId}");
+                _Health.Report(HealthComponents.EventSub, HealthState.Ok, "Connected — subscriptions active.");
                 _ReconnectAttempt = 0;
                 _ReconnectUri = _DefaultUri;
                 await SubscribeToEventsAsync(sessionId, ct);

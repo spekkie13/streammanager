@@ -1,4 +1,5 @@
 ﻿using System.Net.WebSockets;
+using SpekkieClassLibrary.Health;
 using Microsoft.Extensions.Hosting;
 using SpekkieClassLibrary.OBS.Communication;
 using SpekkieClassLibrary.OBS.Enum;
@@ -15,6 +16,7 @@ public class ObsWebsocketService : IHostedService
     private readonly ITwitchAuthTokenProvider _TwitchAuthTokenProvider;
     private readonly ObsWebSocket _Socket;
     private readonly Logger _GeneralLogger;
+    private readonly IHealthRegistry _Health;
     private readonly CancellationTokenSource _KeepAliveTokenSource;
     
     private const int KeepAliveInterval = 500;
@@ -24,11 +26,13 @@ public class ObsWebsocketService : IHostedService
     public ObsWebsocketService(
         Logger generalLogger,
         ObsWebSocket socket,
-        ITwitchAuthTokenProvider twitchAuthTokenProvider
+        ITwitchAuthTokenProvider twitchAuthTokenProvider,
+        IHealthRegistry health
     ) {
         _GeneralLogger = generalLogger ?? throw new ArgumentNullException(nameof(generalLogger));
         _Socket = socket ?? throw new ArgumentNullException(nameof(socket));
         _TwitchAuthTokenProvider = twitchAuthTokenProvider ?? throw new ArgumentNullException(nameof(twitchAuthTokenProvider));
+        _Health = health ?? throw new ArgumentNullException(nameof(health));
         _KeepAliveTokenSource = new CancellationTokenSource();
         
         _Socket.OnConnected += OnConnect;
@@ -83,6 +87,8 @@ public class ObsWebsocketService : IHostedService
 
     private void OnConnect(object? sender, EventArgs e)
     {
+        _Health.Report(HealthComponents.Obs, HealthState.Ok, "Connected.");
+
         OutputStatus streamStatus = _Socket.GetStreamStatus();
         _GeneralLogger.LogInfo($"Stream active: {streamStatus.IsActive.ToString()}");
         OnStreamStateChanged(_Socket,
@@ -120,6 +126,8 @@ public class ObsWebsocketService : IHostedService
         if (e.ObsCloseCode == ObsCloseCodes.AuthenticationFailed)
         {
             _GeneralLogger.LogError("Authentication Failed");
+            _Health.Report(HealthComponents.Obs, HealthState.Down,
+                "Authentication failed — check the OBS websocket password in Twitch-General.json.");
             return;
         }
 
@@ -135,9 +143,17 @@ public class ObsWebsocketService : IHostedService
                               WebSocketCloseStatus.NormalClosure or WebSocketCloseStatus.EndpointUnavailable;
 
         if (cleanClose)
+        {
             _GeneralLogger.LogInfo($"OBS disconnected: {detail}");
+            // Closing OBS is the normal end of a stream, not a fault to shout about.
+            _Health.Report(HealthComponents.Obs, HealthState.Degraded, "Disconnected (OBS closed).");
+        }
         else
+        {
             _GeneralLogger.LogWarning($"Connection failed: {detail}");
+            _Health.Report(HealthComponents.Obs, HealthState.Down,
+                $"Not connected — is OBS running with the websocket server enabled? ({e.ObsCloseCode})");
+        }
     }
 
     private void OnStreamStateChanged(object? sender, StreamStateChangedEventArgs args)

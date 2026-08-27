@@ -1,3 +1,4 @@
+using SpekkieClassLibrary.Health;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
@@ -7,7 +8,7 @@ namespace SpekkieTwitchBot.Systems.StreamElements;
 
 // Socket.IO v2 (EIO=3) transport layer.
 // Handles EIO ping/pong, message framing, and Socket.IO event parsing.
-public sealed class StreamElementsSocketIoClient(Logger logger)
+public sealed class StreamElementsSocketIoClient(Logger logger, IHealthRegistry health)
 {
     private static readonly Uri RealtimeUri = new(
         "wss://realtime.streamelements.com/socket.io/?EIO=3&transport=websocket");
@@ -36,6 +37,7 @@ public sealed class StreamElementsSocketIoClient(Logger logger)
         catch (Exception ex)
         {
             logger.LogError($"[SE WS] Connect failed: {ex.Message}");
+            health.Report(HealthComponents.StreamElements, HealthState.Down, $"Connect failed: {ex.Message}");
             OnSocketDisconnected?.Invoke("Connect failed");
         }
     }
@@ -116,6 +118,8 @@ public sealed class StreamElementsSocketIoClient(Logger logger)
         catch (Exception ex)
         {
             logger.LogError($"[SE WS] Receive error: {ex.Message}");
+            // Seen repeatedly in the log: the socket drops and donations stop arriving silently.
+            health.Report(HealthComponents.StreamElements, HealthState.Down, $"Connection dropped: {ex.Message}");
         }
         finally
         {
@@ -153,6 +157,7 @@ public sealed class StreamElementsSocketIoClient(Logger logger)
                 {
                     case '0': // SIO connect
                         logger.LogInfo("[SE WS] Socket.IO connected");
+                        health.Report(HealthComponents.StreamElements, HealthState.Ok, "Connected — listening for donations.");
                         OnSocketConnected?.Invoke();
                         break;
 
