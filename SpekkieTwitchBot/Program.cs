@@ -34,7 +34,6 @@ using SpekkieTwitchBot.Systems.Overlay;
 using SpekkieClassLibrary.Events;
 using SpekkieTwitchBot.Systems.OBS.Websocket;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands.Interfaces;
-using SpekkieTwitchBot.Systems.Twitch.Models.Auth;
 using SpotifyAuthService;
 using WebsocketClient = Websocket.Client.WebsocketClient;
 
@@ -99,7 +98,6 @@ public static class Program
         using CancellationTokenSource cts = new CancellationTokenSource();
         cts.CancelAfter(timeout);
 
-        // Start op background thread zodat sync-blokkades ook zichtbaar worden
         Task op = Task.Run(() => action(cts.Token), CancellationToken.None);
 
         Probe.Log($"WithTimeout STARTED (Task.Run): {name}");
@@ -205,9 +203,6 @@ public static class Program
                 services.AddSingleton<CustomTwitchHttpClient>();
                 services.AddSingleton<ICustomTwitchHttpClient>(sp => sp.GetRequiredService<CustomTwitchHttpClient>());
                 services.AddSingleton<ITwitchChannelInfoClient>(sp => sp.GetRequiredService<CustomTwitchHttpClient>());
-
-                services.AddSingleton<TwitchUserFile>();
-                services.AddSingleton<TwitchGeneralFile>();
 
                 services.AddSingleton<ITwitchAuthTokenProvider, FileBackedTwitchAuthTokenProvider>();
                 

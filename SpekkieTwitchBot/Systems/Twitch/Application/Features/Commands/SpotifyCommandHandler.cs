@@ -1,6 +1,7 @@
 using SpekkieTwitchBot.General.FileHandling.Spotify;
 using SpekkieTwitchBot.Systems.Twitch.Abstractions;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands.Interfaces;
+using SpekkieTwitchBot.Systems.Twitch.Abstractions.Auth;
 using SpotifyAuthService;
 using SpotifyAuthService.Auth;
 
@@ -10,13 +11,24 @@ public class SpotifyCommandHandler(
     ISpotifyService spotifyService,
     SpotifyFileWriter spotifyFileWriter,
     ITwitchChannelInfoClient channelInfo,
-    ILocalSpotifyClientProbe localProbe)
+    ILocalSpotifyClientProbe localProbe,
+    ITwitchAuthTokenProvider tokens)
     : ISpotifyCommandHandler
 {
-    private const string Broadcaster = "itsspekkie";
+    // Reads the name through the token provider like every other consumer in the codebase. Injecting a
+    // bare TwitchGeneralFile does not work: DI builds it from its parameterless constructor and nothing
+    // deserializes Twitch-General.json into that instance, so BroadcasterName is always null and the
+    // broadcaster-only commands refuse everyone. ReadIdentityAsync caches, so this is not a file read
+    // per command.
+    // Fails closed on a missing or blank name: without the emptiness guard a blank setting makes the
+    // comparison "" == "" succeed, handing broadcaster-only commands to an empty username.
+    private async Task<bool> IsBroadcasterAsync(string username, CancellationToken ct)
+    {
+        string? broadcaster = (await tokens.ReadIdentityAsync(ct).ConfigureAwait(false)).BroadcasterName;
 
-    private static bool IsBroadcaster(string username) =>
-        username.Equals(Broadcaster, StringComparison.OrdinalIgnoreCase);
+        return !string.IsNullOrWhiteSpace(broadcaster) &&
+               username.Equals(broadcaster, StringComparison.OrdinalIgnoreCase);
+    }
 
     private readonly HashSet<string> _SongRequestedThisStream = new(StringComparer.OrdinalIgnoreCase);
     private string? _CurrentStreamId;
@@ -104,7 +116,9 @@ public class SpotifyCommandHandler(
 
     public async Task<string> HandlePlaySpecificSongCommand(string song, string username, CancellationToken cancellationToken = default)
     {
-        if (!IsBroadcaster(username)) return "This command is only available for the broadcaster.";
+        if (!await IsBroadcasterAsync(username, cancellationToken).ConfigureAwait(false))
+            return "This command is only available for the broadcaster.";
+
         bool success = await spotifyService.PlaySpecificSongAsync(song, cancellationToken);
         return success ? $"started song: {song}" : $"failed to start song: {song}";
     }
@@ -112,12 +126,12 @@ public class SpotifyCommandHandler(
     // Answers with the same verdict as the health page, so chat and the dock can never disagree. It is
     // the only way to tell "Spotify is paused" from "Spotify is playing but the bot cannot see it" —
     // the private-session state, which otherwise just looks like an empty overlay.
-    public Task<string> HandleSpotifyHealthCommand(string username, CancellationToken cancellationToken = default)
+    public async Task<string> HandleSpotifyHealthCommand(string username, CancellationToken cancellationToken = default)
     {
-        if (!IsBroadcaster(username))
-            return Task.FromResult("This command is only available for the broadcaster.");
+        if (!await IsBroadcasterAsync(username, cancellationToken).ConfigureAwait(false))
+            return "This command is only available for the broadcaster.";
 
-        return AnswerOrExcuseAsync(async () =>
+        return await AnswerOrExcuseAsync(async () =>
         {
             NowPlayingResult nowPlaying = await spotifyService.GetNowPlayingAsync(cancellationToken).ConfigureAwait(false);
 
@@ -126,7 +140,7 @@ public class SpotifyCommandHandler(
             SpotifyHealthReport report = SpotifyDiagnosis.Evaluate(nowPlaying, local);
 
             return $"{(report.Healthy ? "✅" : "⚠️")} {report.Headline} — {report.Detail}";
-        });
+        }).ConfigureAwait(false);
     }
 
     public async Task<string> HandleGetQueueCommand(CancellationToken cancellationToken = default)

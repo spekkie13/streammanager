@@ -5,6 +5,8 @@ using SpekkieTwitchBot.General.FileHandling.Twitch.Interface;
 using SpekkieTwitchBot.Systems.Twitch.Abstractions.Models;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands.Interfaces;
+using SpekkieTwitchBot.Systems.Twitch.Abstractions.Auth;
+using SpekkieTwitchBot.Systems.Twitch.Models.Auth;
 
 namespace SpekkieTwitchBot.Tests;
 
@@ -13,7 +15,18 @@ public class GeneralCommandHandlerTests
     private readonly Mock<GeneralFileReader> _Reader = new(MockBehavior.Loose, null!);
     private readonly Mock<GeneralFileWriter> _Writer = new(MockBehavior.Loose, null!);
     private readonly Mock<ITextCommandHandler> _Text = new();
-    private readonly Mock<SpotifyCommandHandler> _Spotify = new(MockBehavior.Loose, null!, null!, null!, null!);
+    // A real provider mock rather than null: if a test ever does reach a broadcaster check it should
+    // fail closed on an empty identity, not NullReferenceException.
+    private readonly Mock<SpotifyCommandHandler> _Spotify =
+        new(MockBehavior.Loose, null!, null!, null!, null!, EmptyIdentityProvider());
+
+    private static ITwitchAuthTokenProvider EmptyIdentityProvider()
+    {
+        Mock<ITwitchAuthTokenProvider> tokens = new();
+        tokens.Setup(t => t.ReadIdentityAsync(It.IsAny<CancellationToken>()))
+              .ReturnsAsync(new TwitchGeneralFile());
+        return tokens.Object;
+    }
     private readonly Mock<ObsCommandHandler> _Obs = new(MockBehavior.Loose, null!);
     private readonly Mock<TimerCommandHandler> _Timer = new(MockBehavior.Loose, null!, null!, null!, null!);
     private readonly Mock<TwitchCommandHandler> _Twitch = new(MockBehavior.Loose, null!, null!, null!);
