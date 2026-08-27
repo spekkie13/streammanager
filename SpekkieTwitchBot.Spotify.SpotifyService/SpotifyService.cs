@@ -17,28 +17,27 @@ public class SpotifyService : ISpotifyService
         _logger = logger;
     }
 
-    public async Task<(CurrentlyPlaying? playable, FullTrack? song)> GetCurrentPlayableAsync(CancellationToken ct = default)
-    {
-        CurrentlyPlaying? playable = await _client.GetCurrentlyPlayingTrack(SpotifyConstants.CurrentlyPlayingUrl, ct).ConfigureAwait(false);
-        FullTrack? song = await _client.GetFullTrack(SpotifyConstants.CurrentlyPlayingUrl, ct).ConfigureAwait(false);
-        return (playable, song);
-    }
+    public Task<PlaybackSnapshot> GetCurrentPlayableAsync(CancellationToken ct = default) =>
+        _client.GetPlaybackSnapshotAsync(SpotifyConstants.CurrentlyPlayingUrl, ct);
 
-    public async Task<string> GetNowPlayingAsync(CancellationToken ct = default)
+    public async Task<NowPlayingResult> GetNowPlayingAsync(CancellationToken ct = default)
     {
-        (CurrentlyPlaying? _, FullTrack? song) = await GetCurrentPlayableAsync(ct).ConfigureAwait(false);
-        string artists = JoinArtists(song);
-        return $"{song?.Name} by {artists}";
+        PlaybackSnapshot snapshot = await GetCurrentPlayableAsync(ct).ConfigureAwait(false);
+        return snapshot.ToNowPlaying();
     }
 
     public async Task<string> GetCurrentlyPlayingPlaylistAsync(CancellationToken ct = default)
     {
-        CurrentlyPlaying? currentlyPlaying = await _client.DecipherData<CurrentlyPlaying>(SpotifyConstants.CurrentlyPlayingUrl, ct)
-            .ConfigureAwait(false);
+        PlaybackSnapshot snapshot = await GetCurrentPlayableAsync(ct).ConfigureAwait(false);
 
-        Context? ctx = currentlyPlaying?.Context;
-        string id = ctx?.Uri.Split(':').Last() ?? "";
-        return $"https://open.spotify.com/{ctx?.Type}/{id}";
+        // Same trap as now-playing: without this the command answered "https://open.spotify.com//"
+        // whether the player was idle or the call had failed.
+        Context? ctx = snapshot.Playable?.Context;
+        if (snapshot.Status != NowPlayingStatus.Playing || string.IsNullOrWhiteSpace(ctx?.Uri))
+            return "";
+
+        string id = ctx.Uri.Split(':').Last();
+        return $"https://open.spotify.com/{ctx.Type}/{id}";
     }
 
     public async Task<string> GetQueueAsync(CancellationToken ct = default)
@@ -141,8 +140,8 @@ public class SpotifyService : ISpotifyService
             songId = track.Uri;
         }
 
-        HttpRequestMessage request = new(HttpMethod.Post, $"{SpotifyConstants.AddToQueueUrl}{songId}");
-        HttpResponseMessage response = await _client.SendAsync(request, ct).ConfigureAwait(false);
+        HttpResponseMessage response = await _client
+            .PostAsync($"{SpotifyConstants.AddToQueueUrl}{songId}", null, ct).ConfigureAwait(false);
 
         if (response.IsSuccessStatusCode)
         {

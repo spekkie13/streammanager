@@ -2,6 +2,7 @@ using SpekkieTwitchBot.General.FileHandling.Spotify;
 using SpekkieTwitchBot.Systems.Twitch.Abstractions;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands.Interfaces;
 using SpotifyAuthService;
+using SpotifyAuthService.Auth;
 
 namespace SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands;
 
@@ -14,16 +15,43 @@ public class SpotifyCommandHandler(
     private readonly HashSet<string> _SongRequestedThisStream = new(StringComparer.OrdinalIgnoreCase);
     private string? _CurrentStreamId;
 
-    public async Task<string> HandleGetCurrentSongCommand(CancellationToken cancellationToken = default)
-    {
-        string currentSong = await spotifyService.GetNowPlayingAsync(cancellationToken).ConfigureAwait(false);
-        return $"The current song is {currentSong}";
-    }
+    private const string Unavailable = "Spotify is unavailable right now, try again in a bit.";
 
-    public async Task<string> HandleGetCurrentPlaylistCommand(CancellationToken cancellationToken = default)
+    public Task<string> HandleGetCurrentSongCommand(CancellationToken cancellationToken = default) =>
+        AnswerOrExcuseAsync(async () =>
+        {
+            NowPlayingResult nowPlaying = await spotifyService.GetNowPlayingAsync(cancellationToken).ConfigureAwait(false);
+
+            return nowPlaying.Status switch
+            {
+                NowPlayingStatus.Playing => $"The current song is {nowPlaying.Display}",
+                NowPlayingStatus.NothingPlaying => "Nothing is playing on Spotify right now.",
+                _ => Unavailable
+            };
+        });
+
+    public Task<string> HandleGetCurrentPlaylistCommand(CancellationToken cancellationToken = default) =>
+        AnswerOrExcuseAsync(async () =>
+        {
+            string url = await spotifyService.GetCurrentlyPlayingPlaylistAsync(cancellationToken).ConfigureAwait(false);
+
+            return string.IsNullOrWhiteSpace(url)
+                ? "No playlist is playing on Spotify right now."
+                : $"The current playlist is {url}";
+        });
+
+    // Nothing wraps the command dispatcher, so an auth or network failure here would surface as an
+    // unhandled exception in the chat pipeline rather than as an answer to the viewer who asked.
+    private static async Task<string> AnswerOrExcuseAsync(Func<Task<string>> answer)
     {
-        string currentPlaylistUrl = await spotifyService.GetCurrentlyPlayingPlaylistAsync(cancellationToken).ConfigureAwait(false);
-        return $"The current playlist is {currentPlaylistUrl}";
+        try
+        {
+            return await answer().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SpotifyAuthException or HttpRequestException or TaskCanceledException)
+        {
+            return Unavailable;
+        }
     }
 
     public async Task<string> HandlePauseMusicCommand(CancellationToken cancellationToken = default)
@@ -41,8 +69,7 @@ public class SpotifyCommandHandler(
     public async Task<string> HandleNextSongCommand(CancellationToken cancellationToken = default)
     {
         bool success = await spotifyService.SkipNextSongAsync(cancellationToken).ConfigureAwait(false);
-        string currentSong = await spotifyService.GetNowPlayingAsync(cancellationToken).ConfigureAwait(false);
-        spotifyFileWriter.WriteSongFile(currentSong);
+        await RefreshSongFileAsync(cancellationToken).ConfigureAwait(false);
 
         return success
             ? "Skipped to the next song..."
@@ -52,12 +79,21 @@ public class SpotifyCommandHandler(
     public async Task<string> HandlePrevSongCommand(CancellationToken cancellationToken = default)
     {
         bool success = await spotifyService.SkipPrevSongAsync(cancellationToken).ConfigureAwait(false);
-        string currentSong = await spotifyService.GetNowPlayingAsync(cancellationToken).ConfigureAwait(false);
-        spotifyFileWriter.WriteSongFile(currentSong);
+        await RefreshSongFileAsync(cancellationToken).ConfigureAwait(false);
 
         return success
             ? "Skipped to the previous song..."
             : "Failed to skip to the previous song...";
+    }
+
+    // Nudges the overlay straight after a skip instead of waiting for the next poll. A failed lookup
+    // leaves the existing files alone — the background poller owns recovery.
+    private async Task RefreshSongFileAsync(CancellationToken ct)
+    {
+        NowPlayingResult nowPlaying = await spotifyService.GetNowPlayingAsync(ct).ConfigureAwait(false);
+        if (nowPlaying.Status == NowPlayingStatus.Unavailable) return;
+
+        spotifyFileWriter.WriteSongFile(nowPlaying.Title, nowPlaying.Artist);
     }
 
     public async Task<string> HandlePlaySpecificSongCommand(string song, string username, CancellationToken cancellationToken = default)

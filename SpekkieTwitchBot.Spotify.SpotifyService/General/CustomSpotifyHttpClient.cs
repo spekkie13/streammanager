@@ -120,39 +120,54 @@ public sealed class CustomSpotifyHttpClient
         }
     }
 
-    private async Task<HttpResponseMessage> GetAsync(string url, CancellationToken ct)
+    // Every verb goes through here. Previously only GET retried on 401, so once the hour-long access
+    // token expired the write verbs (pause/resume/skip/queue) failed silently until the bot restarted.
+    private async Task<HttpResponseMessage> SendWithAuthRetryAsync(
+        Func<HttpRequestMessage> requestFactory, CancellationToken ct)
     {
         await EnsureConfiguredAsync(ct).ConfigureAwait(false);
 
-        HttpResponseMessage response = await _Client.GetAsync(url, ct).ConfigureAwait(false);
+        HttpResponseMessage response = await _Client.SendAsync(requestFactory(), ct).ConfigureAwait(false);
 
         if (response.StatusCode != HttpStatusCode.Unauthorized)
             return response;
 
         // token expired → reconfigure + retry
+        response.Dispose();
         _IsConfigured = false;
         await EnsureConfiguredAsync(ct).ConfigureAwait(false);
 
-        return await _Client.GetAsync(url, ct).ConfigureAwait(false);
+        return await _Client.SendAsync(requestFactory(), ct).ConfigureAwait(false);
     }
 
-    public async Task<HttpResponseMessage> PutAsync(string url, HttpContent? content, CancellationToken ct = default)
+    private async Task<HttpResponseMessage> SendWithAuthRetryAsync(
+        HttpMethod method, string url, HttpContent? content, CancellationToken ct)
     {
-        await EnsureConfiguredAsync(ct).ConfigureAwait(false);
-        return await _Client.PutAsync(url, content, ct).ConfigureAwait(false);
+        // The retry replays the request, and an HttpContent instance can only be sent once — buffer the
+        // body up front so the second attempt gets an equivalent, unconsumed copy instead of throwing.
+        byte[]? body = content is null ? null : await content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        MediaTypeHeaderValue? mediaType = content?.Headers.ContentType;
+
+        return await SendWithAuthRetryAsync(() =>
+        {
+            HttpRequestMessage request = new(method, url);
+            if (body is null) return request;
+
+            ByteArrayContent copy = new(body);
+            if (mediaType is not null) copy.Headers.ContentType = mediaType;
+            request.Content = copy;
+            return request;
+        }, ct).ConfigureAwait(false);
     }
 
-    public async Task<HttpResponseMessage> PostAsync(string url, HttpContent? content, CancellationToken ct = default)
-    {
-        await EnsureConfiguredAsync(ct).ConfigureAwait(false);
-        return await _Client.PostAsync(url, content, ct).ConfigureAwait(false);
-    }
+    private Task<HttpResponseMessage> GetAsync(string url, CancellationToken ct) =>
+        SendWithAuthRetryAsync(HttpMethod.Get, url, null, ct);
 
-    public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage message, CancellationToken ct = default)
-    {
-        await EnsureConfiguredAsync(ct).ConfigureAwait(false);
-        return await _Client.SendAsync(message, ct).ConfigureAwait(false);
-    }
+    public Task<HttpResponseMessage> PutAsync(string url, HttpContent? content, CancellationToken ct = default) =>
+        SendWithAuthRetryAsync(HttpMethod.Put, url, content, ct);
+
+    public Task<HttpResponseMessage> PostAsync(string url, HttpContent? content, CancellationToken ct = default) =>
+        SendWithAuthRetryAsync(HttpMethod.Post, url, content, ct);
 
     public async Task<byte[]> GetByteArrayAsync(string url, CancellationToken ct = default)
     {
@@ -175,59 +190,74 @@ public sealed class CustomSpotifyHttpClient
         return JsonConvert.DeserializeObject<T>(json);
     }
 
-    public async Task<CurrentlyPlaying?> GetCurrentlyPlayingTrack(string url, CancellationToken ct = default)
+    // One request, both shapes. This used to cost three GETs of the same URL per poll: the caller asked
+    // for the playable and the track separately, and building the playable re-fetched the track again.
+    public async Task<PlaybackSnapshot> GetPlaybackSnapshotAsync(string url, CancellationToken ct = default)
     {
-        HttpResponseMessage response = await GetAsync(url, ct).ConfigureAwait(false);
+        using HttpResponseMessage response = await GetAsync(url, ct).ConfigureAwait(false);
+
+        // 204 is Spotify's "nothing playing / no active device" — a normal state, not a failure.
+        if (response.StatusCode == HttpStatusCode.NoContent)
+            return PlaybackSnapshot.NothingPlaying;
 
         string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (string.IsNullOrEmpty(json))
-            return null;
 
-        JObject jsonObject = JObject.Parse(json);
+        if (!response.IsSuccessStatusCode)
+        {
+            // Swallowing this is what made a rate limit, a revoked scope or a 5xx look exactly like an
+            // idle player — on the overlay, in chat, and in the log — for as long as it lasted.
+            _Logger.LogError(
+                $"[SPOTIFY] {(int)response.StatusCode} {response.ReasonPhrase} from {url}: {Truncate(json)}");
+            return PlaybackSnapshot.Unavailable;
+        }
 
-        CurrentlyPlaying item = new CurrentlyPlaying();
-        item.CurrentlyPlayingType = jsonObject["currently_playing_type"]?.ToString() ?? "";
-        item.IsPlaying = jsonObject["is_playing"]?.ToString() != "False";
-        item.ProgressMs = int.Parse(jsonObject["progress_ms"]?.ToString() ?? "0");
-        item.Timestamp = long.Parse(jsonObject["timestamp"]?.ToString() ?? "0");
-        item.Item = await GetFullTrack(url, ct).ConfigureAwait(false) ?? new FullTrack();
+        if (string.IsNullOrWhiteSpace(json) || json.Trim() == "null")
+            return PlaybackSnapshot.NothingPlaying;
 
-        JToken? contextData = jsonObject["context"];
-        if (contextData == null)
+        JObject root;
+        try { root = JObject.Parse(json); }
+        catch (JsonReaderException ex)
+        {
+            _Logger.LogError($"[SPOTIFY] unparseable now-playing payload from {url}: {ex.Message}");
+            return PlaybackSnapshot.Unavailable;
+        }
+
+        FullTrack? track = ParseTrack(root);
+        CurrentlyPlaying playable = ParseCurrentlyPlaying(root, track);
+
+        // An episode, a local file, or an ad yields no track object even though the API answered 200.
+        // Reporting that as "playing" is what produced the empty "<title> by <artist>" render.
+        return track is null
+            ? PlaybackSnapshot.NothingPlaying with { Playable = playable }
+            : new PlaybackSnapshot(NowPlayingStatus.Playing, playable, track);
+    }
+
+    private static CurrentlyPlaying ParseCurrentlyPlaying(JObject root, FullTrack? track)
+    {
+        CurrentlyPlaying item = new()
+        {
+            CurrentlyPlayingType = root.Value<string>("currently_playing_type") ?? "",
+            IsPlaying = root.Value<bool?>("is_playing") ?? false,
+            ProgressMs = root.Value<int?>("progress_ms") ?? 0,
+            Timestamp = root.Value<long?>("timestamp") ?? 0,
+            Item = track ?? new FullTrack()
+        };
+
+        if (root["context"] is not JObject contextData)
         {
             item.Context = new Context();
+            return item;
         }
-        else
-        {
-            JToken? urls = contextData["external_urls"];
-            Context? context = JsonConvert.DeserializeObject<Context>(json);
-            context ??= new Context();
 
-            context.ExternalUrls =
-                JsonConvert.DeserializeObject<Dictionary<string, string>>(urls?.ToString() ?? string.Empty)
-                ?? new Dictionary<string, string>();
-
-            item.Context = context;
-        }
+        Context context = SafeDeserialize<Context>(contextData) ?? new Context();
+        context.ExternalUrls = SafeDeserialize<Dictionary<string, string>>(contextData["external_urls"]) ?? new();
+        item.Context = context;
 
         return item;
     }
 
-    public async Task<FullTrack?> GetFullTrack(string url, CancellationToken ct = default)
+    private static FullTrack? ParseTrack(JObject root)
     {
-        HttpResponseMessage response = await GetAsync(url, ct).ConfigureAwait(false);
-
-        if (response.StatusCode == HttpStatusCode.NoContent)
-            return null;
-
-        string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(json) || json.Trim() == "null")
-            return null;
-
-        JObject root;
-        try { root = JObject.Parse(json); }
-        catch { return null; }
-
         if (root["item"] is not JObject itemData)
             return null;
 
@@ -305,6 +335,13 @@ public sealed class CustomSpotifyHttpClient
 
         JToken? itemData = jsonObject["tracks"]?["items"];
         return itemData == null ? [] : JsonConvert.DeserializeObject<List<Track>>(itemData.ToString());
+    }
+
+    // Spotify error bodies are short, but a proxy or an HTML error page is not — keep the log readable.
+    private static string Truncate(string body)
+    {
+        string collapsed = body.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return collapsed.Length <= 300 ? collapsed : collapsed[..300] + "…";
     }
 
     private static List<string> ReadStringArray(JToken? token)
