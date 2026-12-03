@@ -22,7 +22,15 @@ public class TwitchEventSubClient : ITwitchEvents
     private string? _ChannelId;
     private CancellationToken _RunCt;
     private Uri _ReconnectUri;
-    private int _ReconnectAttempt;
+
+    // Long-lived work must not ride the token ConnectAsync is handed: that is a 15s boot timeout
+    // (TwitchHostedService.WithTimeout) whose source is disposed as soon as the call returns, so
+    // anything registering on it later — Task.Delay, Task.Run — throws ObjectDisposedException and
+    // silently kills the retry. The client owns its own lifetime, cancelled only by DisconnectAsync.
+    private readonly CancellationTokenSource _Lifetime = new();
+    private readonly ReconnectBackoff _Backoff = new();
+    private int _Reconnecting;
+    private volatile bool _ShuttingDown;
 
     public event Func<FollowHappened, CancellationToken, Task>? OnFollow;
     public event Func<SubHappened, CancellationToken, Task>? OnSub;
@@ -57,7 +65,8 @@ public class TwitchEventSubClient : ITwitchEvents
 
     public async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
-        _RunCt = cancellationToken;
+        _ShuttingDown = false;
+        _RunCt = _Lifetime.Token;
         _ReconnectUri = _DefaultUri;
 
         var identity = await _Tokens.ReadIdentityAsync(cancellationToken);
@@ -70,6 +79,10 @@ public class TwitchEventSubClient : ITwitchEvents
     public async Task DisconnectAsync(CancellationToken cancellationToken = default)
     {
         _Log.LogInfo("[EventSub] DisconnectAsync");
+
+        _ShuttingDown = true;
+        try { await _Lifetime.CancelAsync().ConfigureAwait(false); } catch { /* already cancelled */ }
+
         await _Ws.CloseAsync(cancellationToken);
     }
 
@@ -81,16 +94,71 @@ public class TwitchEventSubClient : ITwitchEvents
     private void HandleDisconnected(string? reason)
     {
         _Log.LogWarning($"[EventSub] Disconnected. Reason={reason ?? "unknown"}");
+        ScheduleReconnect(reason ?? "unknown");
+    }
 
-        _ = Task.Run(async () =>
+    /// <summary>
+    /// One attempt used to be the whole of it: a fire-and-forget task with no catch, so the first
+    /// attempt that threw ended EventSub for the rest of the session — no follows, subs or cheers,
+    /// and nothing in the log after the single "Reconnect scheduled" line. Retry until we are back.
+    /// </summary>
+    private void ScheduleReconnect(string reason)
+    {
+        if (_ShuttingDown || _Lifetime.IsCancellationRequested) return;
+
+        // A failed attempt fires OnDisconnected again from inside the loop; don't start a second one.
+        if (Interlocked.Exchange(ref _Reconnecting, 1) == 1) return;
+
+        _ = Task.Run(() => ReconnectLoopAsync(reason));
+    }
+
+    private async Task ReconnectLoopAsync(string reason)
+    {
+        CancellationToken ct = _Lifetime.Token;
+
+        try
         {
-            TimeSpan delay = NextReconnectDelay();
-            _Log.LogWarning($"[EventSub] Reconnect scheduled in {delay.TotalMilliseconds:0}ms");
-            _Health.Report(HealthComponents.EventSub, HealthState.Degraded,
-                $"Reconnecting (attempt {_ReconnectAttempt}) — follows, subs and cheers may be missed.");
-            await Task.Delay(delay, _RunCt).ConfigureAwait(false);
-            await _Ws.ConnectAsync(_ReconnectUri, _RunCt).ConfigureAwait(false);
-        }, _RunCt);
+            while (!_ShuttingDown && !ct.IsCancellationRequested)
+            {
+                TimeSpan delay = _Backoff.Next();
+                _Log.LogWarning(
+                    $"[EventSub] Reconnect scheduled in {delay.TotalMilliseconds:0}ms (attempt {_Backoff.Attempt}, reason={reason})");
+                _Health.Report(HealthComponents.EventSub, HealthState.Degraded,
+                    $"Reconnecting (attempt {_Backoff.Attempt}) — follows, subs and cheers may be missed.");
+
+                try { await Task.Delay(delay, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { return; }
+
+                if (_ShuttingDown || ct.IsCancellationRequested) return;
+
+                try
+                {
+                    await _Ws.ConnectAsync(_ReconnectUri, ct).ConfigureAwait(false);
+
+                    if (_Ws.IsConnected)
+                    {
+                        // session_welcome does the rest: it resets the backoff, reports Ok and
+                        // resubscribes, because a new session means new subscriptions.
+                        _Log.LogInfo("[EventSub] Reconnected — awaiting session_welcome");
+                        return;
+                    }
+
+                    _Log.LogError($"[EventSub] Reconnect attempt {_Backoff.Attempt} did not come up.");
+                }
+                catch (Exception ex)
+                {
+                    _Log.LogError($"[EventSub] Reconnect attempt {_Backoff.Attempt} failed: {ex.Message}");
+                }
+
+                // A reconnect_url is single-use; once one has failed, go back to the default so a
+                // stale URL cannot trap the loop.
+                _ReconnectUri = _DefaultUri;
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _Reconnecting, 0);
+        }
     }
 
     private void HandleMessage(string raw)
@@ -123,7 +191,7 @@ public class TwitchEventSubClient : ITwitchEvents
 
                 _Log.LogInfo($"[EventSub] session_welcome session_id={sessionId}");
                 _Health.Report(HealthComponents.EventSub, HealthState.Ok, "Connected — subscriptions active.");
-                _ReconnectAttempt = 0;
+                _Backoff.Reset();
                 _ReconnectUri = _DefaultUri;
                 await SubscribeToEventsAsync(sessionId, ct);
                 break;
@@ -359,14 +427,6 @@ public class TwitchEventSubClient : ITwitchEvents
                 break;
             }
         }
-    }
-
-    private TimeSpan NextReconnectDelay()
-    {
-        _ReconnectAttempt = Math.Min(_ReconnectAttempt + 1, 8);
-        double baseMs = Math.Pow(2, _ReconnectAttempt) * 250;
-        int jitter = Random.Shared.Next(0, 250);
-        return TimeSpan.FromMilliseconds(Math.Min(baseMs + jitter, 30_000));
     }
 
     private static async Task RaiseAsync<T>(Func<T, CancellationToken, Task>? evt, T payload, CancellationToken ct)

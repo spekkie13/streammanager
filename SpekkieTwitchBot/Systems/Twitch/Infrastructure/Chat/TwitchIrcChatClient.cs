@@ -26,6 +26,14 @@ public sealed class TwitchIrcChatClient : ITwitchChat
     private string _Bot = "";
     private bool _Configured;
 
+    // The token handed to ConnectAsync is a 15s boot timeout (see TwitchHostedService.WithTimeout),
+    // so it cannot govern reconnects that happen hours later. The client owns its own lifetime
+    // instead, cancelled only by DisconnectAsync.
+    private readonly CancellationTokenSource _Lifetime = new();
+    private readonly ReconnectBackoff _Backoff = new();
+    private int _Reconnecting;
+    private volatile bool _ShuttingDown;
+
     public event Func<ChatCommandReceived, Task>? OnChatCommandReceived;
     public event Func<ChatMessageReceived, Task>? OnChatMessageReceived;
 
@@ -52,11 +60,18 @@ public sealed class TwitchIrcChatClient : ITwitchChat
         {
             _Log.LogWarning($"[IRC] Disconnected: {reason}");
             _Health.Report(HealthComponents.TwitchChat, HealthState.Down, $"Disconnected: {reason}");
+            ScheduleReconnect(reason ?? "unknown");
         };
     }
 
 
     public async Task ConnectAsync(CancellationToken ct)
+    {
+        _ShuttingDown = false;
+        await ConnectCoreAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task ConnectCoreAsync(CancellationToken ct)
     {
         await EnsureConfigured(ct);
         await _Transport.ConnectAsync(ct).ConfigureAwait(false);
@@ -65,17 +80,86 @@ public sealed class TwitchIrcChatClient : ITwitchChat
         await _Transport.SendRawAsync("CAP REQ :twitch.tv/tags twitch.tv/commands twitch.tv/membership", ct)
             .ConfigureAwait(false);
         await _Transport.SendRawAsync($"JOIN #{_Channel}", ct).ConfigureAwait(false);
+
+        _Backoff.Reset();
         _Health.Report(HealthComponents.TwitchChat, HealthState.Ok, $"Joined #{_Channel} as {_Bot}.");
     }
 
+    /// <summary>
+    /// The socket dropping used to be terminal: the receive loop ended, one warning was logged, and
+    /// the bot sat there silent until someone restarted it mid-stream. Retry until we are back in
+    /// the room, or until DisconnectAsync says we are shutting down on purpose.
+    /// </summary>
+    private void ScheduleReconnect(string reason)
+    {
+        if (_ShuttingDown || _Lifetime.IsCancellationRequested) return;
 
-    public Task DisconnectAsync(CancellationToken ct) => _Transport.DisconnectAsync(ct);
+        // A failed attempt fires OnDisconnected again from inside the loop; don't start a second one.
+        if (Interlocked.Exchange(ref _Reconnecting, 1) == 1) return;
 
-    public Task SendAsync(string message, CancellationToken ct = default)
-        => _Transport.SendRawAsync($"PRIVMSG #{_Identity?.BroadcasterName} :{message}", ct);
+        _ = Task.Run(() => ReconnectLoopAsync(reason));
+    }
 
-    public Task ReplyAsync(string replyToMessageId, string message, CancellationToken ct)
-        => _Transport.SendRawAsync($"@reply-parent-msg-id={replyToMessageId} PRIVMSG #{_Identity?.BroadcasterName} :{message}", ct);
+    private async Task ReconnectLoopAsync(string reason)
+    {
+        CancellationToken ct = _Lifetime.Token;
+
+        try
+        {
+            while (!_ShuttingDown && !ct.IsCancellationRequested)
+            {
+                TimeSpan delay = _Backoff.Next();
+                _Log.LogWarning(
+                    $"[IRC] Reconnect scheduled in {delay.TotalMilliseconds:0}ms (attempt {_Backoff.Attempt}, reason={reason})");
+                _Health.Report(HealthComponents.TwitchChat, HealthState.Degraded,
+                    $"Reconnecting (attempt {_Backoff.Attempt}) — commands and greetings go unanswered until this clears.");
+
+                try { await Task.Delay(delay, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) { return; }
+
+                if (_ShuttingDown || ct.IsCancellationRequested) return;
+
+                try
+                {
+                    await ConnectCoreAsync(ct).ConfigureAwait(false);
+                    _Log.LogInfo($"[IRC] Reconnected to #{_Channel}.");
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // The transport swallows its own connect failures, so this is usually the PASS
+                    // that follows finding the socket still closed.
+                    _Log.LogError($"[IRC] Reconnect attempt {_Backoff.Attempt} failed: {ex.Message}");
+                }
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _Reconnecting, 0);
+        }
+    }
+
+
+    public async Task DisconnectAsync(CancellationToken ct)
+    {
+        _ShuttingDown = true;
+        try { await _Lifetime.CancelAsync().ConfigureAwait(false); } catch { /* already cancelled */ }
+
+        await _Transport.DisconnectAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task SendAsync(string message, CancellationToken ct = default)
+    {
+        foreach (string chunk in ChatMessageSplitter.Split(message))
+            await _Transport.SendRawAsync($"PRIVMSG #{_Channel} :{chunk}", ct).ConfigureAwait(false);
+    }
+
+    public async Task ReplyAsync(string replyToMessageId, string message, CancellationToken ct)
+    {
+        foreach (string chunk in ChatMessageSplitter.Split(message))
+            await _Transport.SendRawAsync($"@reply-parent-msg-id={replyToMessageId} PRIVMSG #{_Channel} :{chunk}", ct)
+                .ConfigureAwait(false);
+    }
 
     private async Task EnsureConfigured(CancellationToken ct)
     {

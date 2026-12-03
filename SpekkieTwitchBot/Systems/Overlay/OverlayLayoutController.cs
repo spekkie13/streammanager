@@ -6,32 +6,25 @@ namespace SpekkieTwitchBot.Systems.Overlay;
 /// <summary>
 /// Resolves the overlay layout written into overlay-state.json. Layout defaults to
 /// "clashLandscape" but can be manually overridden via Settings/layout-mode-override.txt:
-///   - "clashLandscape" / "fullHdGame" / "ipadPortrait" -> that layout is forced.
+///   - "clashLandscape" / "fullHdGame" / "ipadPortrait" / "justChatting" -> that layout is forced.
 ///   - "auto", empty, missing, or anything unrecognized -> the default "clashLandscape".
 /// Matching is case-insensitive and trimmed, but the canonical casing (e.g. "fullHdGame") is
 /// returned so the browser overlay's layout comparison matches.
 /// Unlike mode, layout has no automatic source, so the fallback is simply the default layout.
 /// The file is re-read on every call so edits take effect on the writer's next tick.
 /// </summary>
-public sealed class OverlayLayoutController
+public sealed class OverlayLayoutController(Logger logger, string? overridePath = null)
 {
     private static readonly string DefaultOverridePath =
         Path.Combine(BotPaths.BaseDir, "Settings", "layout-mode-override.txt");
 
     private static readonly string[] ManualLayouts =
-        { OverlayLayouts.ClashLandscape, OverlayLayouts.FullHdGame, OverlayLayouts.IpadPortrait };
+        [OverlayLayouts.ClashLandscape, OverlayLayouts.FullHdGame, OverlayLayouts.IpadPortrait, OverlayLayouts.JustChatting];
 
-    private readonly Logger _logger;
-    private readonly string _overridePath;
+    private readonly string _OverridePath = overridePath ?? DefaultOverridePath;
 
     // Last override value we warned about, so a standing typo is logged once rather than every tick.
-    private string? _lastWarnedOverride;
-
-    public OverlayLayoutController(Logger logger, string? overridePath = null)
-    {
-        _logger = logger;
-        _overridePath = overridePath ?? DefaultOverridePath;
-    }
+    private string? _LastWarnedOverride;
 
     public string Resolve()
     {
@@ -53,14 +46,14 @@ public sealed class OverlayLayoutController
     private void WarnOnUnrecognized(string ovr)
     {
         bool isTypo = ovr.Length > 0 && !string.Equals(ovr, OverlayLayouts.Auto, StringComparison.OrdinalIgnoreCase);
-        if (isTypo && !string.Equals(ovr, _lastWarnedOverride, StringComparison.OrdinalIgnoreCase))
+        if (isTypo && !string.Equals(ovr, _LastWarnedOverride, StringComparison.OrdinalIgnoreCase))
         {
-            _logger.LogWarning($"[Overlay] Unrecognized layout override '{ovr}', falling back to clashLandscape.");
-            _lastWarnedOverride = ovr;
+            logger.LogWarning($"[Overlay] Unrecognized layout override '{ovr}', falling back to clashLandscape.");
+            _LastWarnedOverride = ovr;
         }
         else if (!isTypo)
         {
-            _lastWarnedOverride = null;
+            _LastWarnedOverride = null;
         }
     }
 
@@ -70,15 +63,15 @@ public sealed class OverlayLayoutController
     {
         try
         {
-            if (!File.Exists(_overridePath)) return "";
+            if (!File.Exists(_OverridePath)) return "";
 
-            using FileStream fs = new(_overridePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using FileStream fs = new(_OverridePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             using StreamReader reader = new(fs);
             return reader.ReadToEnd().Trim();
         }
         catch (Exception ex)
         {
-            _logger.LogError($"[Overlay] Failed to read layout override: {ex.Message}");
+            logger.LogError($"[Overlay] Failed to read layout override: {ex.Message}");
             return "";
         }
     }

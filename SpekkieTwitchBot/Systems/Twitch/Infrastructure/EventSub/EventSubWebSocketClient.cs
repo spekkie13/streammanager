@@ -15,6 +15,12 @@ public sealed class EventSubWebSocketClient(Logger logger)
     public event Action<string?>? OnDisconnected;
     public event Action<Exception>? OnError;
 
+    /// <summary>
+    /// ConnectAsync reports failure through OnDisconnected rather than by throwing, so a caller
+    /// retrying in a loop needs this to tell a successful attempt from a failed one.
+    /// </summary>
+    public bool IsConnected => _Ws is { State: WebSocketState.Open };
+
     public async Task ConnectAsync(Uri uri, CancellationToken ct)
     {
         if (_Ws is { State: WebSocketState.Open }) return;
