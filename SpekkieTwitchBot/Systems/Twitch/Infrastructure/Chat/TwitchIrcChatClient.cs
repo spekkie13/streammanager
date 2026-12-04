@@ -226,7 +226,10 @@ public sealed class TwitchIrcChatClient : ITwitchChat
 
         // ROOMSTATE arrives only after the login was accepted and the JOIN succeeded: the real
         // "connected". Not our JOIN echo: Twitch names us by the token's owner, not by NICK.
-        if (line.Contains($" ROOMSTATE #{_Channel}", StringComparison.OrdinalIgnoreCase))
+        // Parsed, not a substring match, so a chat message containing "ROOMSTATE #x" can't spoof it.
+        IrcMessage parsed = IrcMessage.Parse(line);
+        if (parsed.Command == "ROOMSTATE" &&
+            string.Equals(parsed.Channel, $"#{_Channel}", StringComparison.OrdinalIgnoreCase))
         {
             _Backoff.Reset();
             _Health.Report(HealthComponents.TwitchChat, HealthState.Ok, $"Joined #{_Channel} as {_Bot}.");
@@ -238,7 +241,7 @@ public sealed class TwitchIrcChatClient : ITwitchChat
             return;
 
         // 3) Parse IRC ⇾ domein event
-        IrcMessage msg = IrcMessage.Parse(line);
+        IrcMessage msg = parsed;
 
         ChatMessageReceived chat = new ChatMessageReceived(
             MessageId: msg.Tags.GetValueOrDefault("id", ""),
