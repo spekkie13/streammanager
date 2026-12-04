@@ -224,9 +224,9 @@ public sealed class TwitchIrcChatClient : ITwitchChat
             return;
         }
 
-        // Twitch echoes our own JOIN only once the login was accepted: that is the real "connected".
-        if (line.StartsWith($":{_Bot}!", StringComparison.OrdinalIgnoreCase) &&
-            line.Contains($" JOIN #{_Channel}", StringComparison.OrdinalIgnoreCase))
+        // ROOMSTATE arrives only after the login was accepted and the JOIN succeeded: the real
+        // "connected". Not our JOIN echo: Twitch names us by the token's owner, not by NICK.
+        if (line.Contains($" ROOMSTATE #{_Channel}", StringComparison.OrdinalIgnoreCase))
         {
             _Backoff.Reset();
             _Health.Report(HealthComponents.TwitchChat, HealthState.Ok, $"Joined #{_Channel} as {_Bot}.");
