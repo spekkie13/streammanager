@@ -42,6 +42,17 @@ public class ReconnectBackoffTests
     }
 
     [Fact]
+    public void Next_AtTheCap_StillJitters_SoSocketsDoNotRetryInLockstep()
+    {
+        ReconnectBackoff backoff = new();
+        for (int i = 0; i < 10; i++) backoff.Next();
+
+        HashSet<TimeSpan> capped = Enumerable.Range(0, 20).Select(_ => backoff.Next()).ToHashSet();
+
+        Assert.True(capped.Count > 1, "every capped delay was identical");
+    }
+
+    [Fact]
     public void Attempt_StopsClimbing_SoTheCounterStaysMeaningful()
     {
         ReconnectBackoff backoff = new();

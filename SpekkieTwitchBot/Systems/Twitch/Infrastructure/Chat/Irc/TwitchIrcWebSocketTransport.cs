@@ -23,6 +23,8 @@ public sealed class TwitchIrcWebSocketTransport
 
     public event Func<string, Task>? OnRawLine;
 
+    public bool IsConnected => _Ws is { State: WebSocketState.Open };
+
     public bool AwaitRawLineHandlers { get; set; } = false;
 
     public TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(10);

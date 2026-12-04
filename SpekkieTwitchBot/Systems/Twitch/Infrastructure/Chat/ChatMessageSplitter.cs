@@ -24,7 +24,12 @@ public static class ChatMessageSplitter
         {
             // Look one past the limit so a space sitting exactly on it still counts as a break.
             int cut = rest[..(maxLength + 1)].LastIndexOf(' ');
-            if (cut <= 0) cut = maxLength; // a single unbroken run (a long URL): split it hard
+            if (cut <= 0)
+            {
+                cut = maxLength; // a single unbroken run (a long URL): split it hard
+                // Don't cut an emoji's surrogate pair in half, or both halves render as U+FFFD.
+                if (cut > 1 && char.IsHighSurrogate(rest[cut - 1])) cut--;
+            }
 
             chunks.Add(rest[..cut].TrimEnd().ToString());
             rest = rest[cut..].TrimStart();

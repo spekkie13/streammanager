@@ -15,19 +15,22 @@ public class TwitchEventSubClient : ITwitchEvents
     private readonly Logger _Log;
     private readonly ITwitchAuthTokenProvider _Tokens;
     private readonly ICustomTwitchHttpClient _Http;
-    private readonly EventSubWebSocketClient _Ws;
+    private volatile EventSubWebSocketClient _Ws;
+
+    // The pre-session_reconnect socket. Kept open (still delivering events) until the new socket's
+    // session_welcome arrives, per Twitch's reconnect protocol.
+    private EventSubWebSocketClient? _Retiring;
     private readonly IHealthRegistry _Health;
     private readonly Uri _DefaultUri;
 
     private string? _ChannelId;
     private CancellationToken _RunCt;
-    private Uri _ReconnectUri;
 
     // Long-lived work must not ride the token ConnectAsync is handed: that is a 15s boot timeout
     // (TwitchHostedService.WithTimeout) whose source is disposed as soon as the call returns, so
     // anything registering on it later — Task.Delay, Task.Run — throws ObjectDisposedException and
     // silently kills the retry. The client owns its own lifetime, cancelled only by DisconnectAsync.
-    private readonly CancellationTokenSource _Lifetime = new();
+    private CancellationTokenSource _Lifetime = new();
     private readonly ReconnectBackoff _Backoff = new();
     private int _Reconnecting;
     private volatile bool _ShuttingDown;
@@ -53,27 +56,36 @@ public class TwitchEventSubClient : ITwitchEvents
 
         string url = configuration["EventSub:WebSocketUrl"] ?? "wss://eventsub.wss.twitch.tv/ws";
         _DefaultUri = new Uri(url);
-        _ReconnectUri = _DefaultUri;
 
         _Log.LogInfo($"[EventSub] WebSocket URL: {url}");
 
-        _Ws.OnConnected += HandleConnected;
-        _Ws.OnMessage += HandleMessage;
-        _Ws.OnDisconnected += HandleDisconnected;
-        _Ws.OnError += ex => _Log.LogError($"[EventSub] WS error: {ex}");
+        _Ws = Wire(ws);
+    }
+
+    private EventSubWebSocketClient Wire(EventSubWebSocketClient ws)
+    {
+        ws.OnConnected += HandleConnected;
+        ws.OnMessage += HandleMessage;
+        ws.OnDisconnected += HandleDisconnected;
+        ws.OnError += ex => _Log.LogError($"[EventSub] WS error: {ex}");
+        return ws;
     }
 
     public async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
         _ShuttingDown = false;
+        if (_Lifetime.IsCancellationRequested)
+        {
+            _Lifetime.Dispose();
+            _Lifetime = new CancellationTokenSource();
+        }
         _RunCt = _Lifetime.Token;
-        _ReconnectUri = _DefaultUri;
 
         var identity = await _Tokens.ReadIdentityAsync(cancellationToken);
         _ChannelId = identity.ChannelId;
 
         _Log.LogInfo("[EventSub] ConnectAsync starting");
-        await _Ws.ConnectAsync(_ReconnectUri, cancellationToken);
+        await _Ws.ConnectAsync(_DefaultUri, cancellationToken);
     }
 
     public async Task DisconnectAsync(CancellationToken cancellationToken = default)
@@ -83,7 +95,14 @@ public class TwitchEventSubClient : ITwitchEvents
         _ShuttingDown = true;
         try { await _Lifetime.CancelAsync().ConfigureAwait(false); } catch { /* already cancelled */ }
 
+        await CloseRetiringAsync();
         await _Ws.CloseAsync(cancellationToken);
+    }
+
+    private async Task CloseRetiringAsync()
+    {
+        EventSubWebSocketClient? old = Interlocked.Exchange(ref _Retiring, null);
+        if (old is not null) await old.CloseAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
     private void HandleConnected()
@@ -94,6 +113,8 @@ public class TwitchEventSubClient : ITwitchEvents
     private void HandleDisconnected(string? reason)
     {
         _Log.LogWarning($"[EventSub] Disconnected. Reason={reason ?? "unknown"}");
+        // The reconnect_url handover failed: the loop starts a fresh session, so the old one goes.
+        _ = CloseRetiringAsync();
         ScheduleReconnect(reason ?? "unknown");
     }
 
@@ -133,7 +154,7 @@ public class TwitchEventSubClient : ITwitchEvents
 
                 try
                 {
-                    await _Ws.ConnectAsync(_ReconnectUri, ct).ConfigureAwait(false);
+                    await _Ws.ConnectAsync(_DefaultUri, ct).ConfigureAwait(false);
 
                     if (_Ws.IsConnected)
                     {
@@ -149,15 +170,16 @@ public class TwitchEventSubClient : ITwitchEvents
                 {
                     _Log.LogError($"[EventSub] Reconnect attempt {_Backoff.Attempt} failed: {ex.Message}");
                 }
-
-                // A reconnect_url is single-use; once one has failed, go back to the default so a
-                // stale URL cannot trap the loop.
-                _ReconnectUri = _DefaultUri;
             }
         }
         finally
         {
             Interlocked.Exchange(ref _Reconnecting, 0);
+
+            // A drop while this loop was still running was swallowed by the guard in
+            // ScheduleReconnect; catch it here or EventSub stays silent for the rest of the stream.
+            if (!_ShuttingDown && !ct.IsCancellationRequested && !_Ws.IsConnected)
+                ScheduleReconnect("dropped while reconnecting");
         }
     }
 
@@ -192,7 +214,17 @@ public class TwitchEventSubClient : ITwitchEvents
                 _Log.LogInfo($"[EventSub] session_welcome session_id={sessionId}");
                 _Health.Report(HealthComponents.EventSub, HealthState.Ok, "Connected — subscriptions active.");
                 _Backoff.Reset();
-                _ReconnectUri = _DefaultUri;
+
+                // A welcome after session_reconnect carries the existing subscriptions over;
+                // subscribing again would only earn a 409 per type.
+                EventSubWebSocketClient? old = Interlocked.Exchange(ref _Retiring, null);
+                if (old is not null)
+                {
+                    await old.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+                    _Log.LogInfo("[EventSub] Moved to reconnect_url; subscriptions carried over.");
+                    break;
+                }
+
                 await SubscribeToEventsAsync(sessionId, ct);
                 break;
             }
@@ -221,8 +253,7 @@ public class TwitchEventSubClient : ITwitchEvents
                     .GetString()!;
 
                 _Log.LogInfo($"[EventSub] session_reconnect to {reconnectUrl}");
-                _ReconnectUri = new Uri(reconnectUrl);
-                _Ws.ForceReconnect("session_reconnect");
+                await FollowReconnectUrlAsync(new Uri(reconnectUrl), ct);
                 break;
             }
 
@@ -237,6 +268,24 @@ public class TwitchEventSubClient : ITwitchEvents
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// Connect to reconnect_url right away while the old socket keeps delivering events; the new
+    /// session_welcome closes the old one. If the new socket fails, its OnDisconnected drops the
+    /// old one and the normal reconnect loop starts a fresh session.
+    /// </summary>
+    private async Task FollowReconnectUrlAsync(Uri uri, CancellationToken ct)
+    {
+        EventSubWebSocketClient old = _Ws;
+        // Twitch closes the old socket itself once the new one is welcomed; that is not an outage.
+        old.OnDisconnected -= HandleDisconnected;
+
+        EventSubWebSocketClient? stale = Interlocked.Exchange(ref _Retiring, old);
+        if (stale is not null) await stale.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+
+        _Ws = Wire(new EventSubWebSocketClient(_Log));
+        await _Ws.ConnectAsync(uri, ct).ConfigureAwait(false);
     }
 
     private async Task SubscribeToEventsAsync(string sessionId, CancellationToken ct)

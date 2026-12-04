@@ -19,7 +19,8 @@ public sealed class ReconnectBackoff
         _Attempt = Math.Min(_Attempt + 1, MaxAttempt);
         double baseMs = Math.Pow(2, _Attempt) * 250;
         int jitter = Random.Shared.Next(0, 250);
-        return TimeSpan.FromMilliseconds(Math.Min(baseMs + jitter, CapMs));
+        // Clamp before adding jitter, or every capped attempt is exactly CapMs and sockets lockstep.
+        return TimeSpan.FromMilliseconds(Math.Min(baseMs, CapMs - 250) + jitter);
     }
 
     /// <summary>Call on a successful connect, so the next outage starts from a short delay again.</summary>
