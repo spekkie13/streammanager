@@ -27,8 +27,9 @@ public sealed class TwitchIrcChatClient : ITwitchChat
 
     // The token handed to ConnectAsync is a 15s boot timeout (see TwitchHostedService.WithTimeout),
     // so it cannot govern reconnects that happen hours later. The client owns its own lifetime
-    // instead, cancelled only by DisconnectAsync.
-    private CancellationTokenSource _Lifetime = new();
+    // instead, cancelled only by DisconnectAsync. Never replaced: a reconnect loop's captured token
+    // must stay the one DisconnectAsync cancels.
+    private readonly CancellationTokenSource _Lifetime = new();
     private readonly ReconnectBackoff _Backoff = new();
     private int _Reconnecting;
     private volatile bool _ShuttingDown;
@@ -66,12 +67,8 @@ public sealed class TwitchIrcChatClient : ITwitchChat
 
     public async Task ConnectAsync(CancellationToken ct)
     {
-        _ShuttingDown = false;
-        if (_Lifetime.IsCancellationRequested)
-        {
-            _Lifetime.Dispose();
-            _Lifetime = new CancellationTokenSource();
-        }
+        // DisconnectAsync is final (host stop). Reviving here would start a retry loop nothing cancels.
+        if (_ShuttingDown) return;
 
         // Missing credentials are a config error and should still fail the boot.
         await EnsureConfigured(ct).ConfigureAwait(false);

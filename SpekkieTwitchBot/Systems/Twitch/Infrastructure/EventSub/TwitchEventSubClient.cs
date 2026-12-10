@@ -29,8 +29,9 @@ public class TwitchEventSubClient : ITwitchEvents
     // Long-lived work must not ride the token ConnectAsync is handed: that is a 15s boot timeout
     // (TwitchHostedService.WithTimeout) whose source is disposed as soon as the call returns, so
     // anything registering on it later — Task.Delay, Task.Run — throws ObjectDisposedException and
-    // silently kills the retry. The client owns its own lifetime, cancelled only by DisconnectAsync.
-    private CancellationTokenSource _Lifetime = new();
+    // silently kills the retry. The client owns its own lifetime, cancelled only by DisconnectAsync,
+    // and never replaced: a reconnect loop's captured token must stay the one DisconnectAsync cancels.
+    private readonly CancellationTokenSource _Lifetime = new();
     private readonly ReconnectBackoff _Backoff = new();
     private int _Reconnecting;
     private volatile bool _ShuttingDown;
@@ -73,12 +74,9 @@ public class TwitchEventSubClient : ITwitchEvents
 
     public async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
-        _ShuttingDown = false;
-        if (_Lifetime.IsCancellationRequested)
-        {
-            _Lifetime.Dispose();
-            _Lifetime = new CancellationTokenSource();
-        }
+        // DisconnectAsync is final (host stop). If chat's boot swallowed the stop, RunAsync still
+        // lands here, and reviving would start a retry loop nothing cancels.
+        if (_ShuttingDown) return;
         _RunCt = _Lifetime.Token;
 
         var identity = await _Tokens.ReadIdentityAsync(cancellationToken);
@@ -217,10 +215,11 @@ public class TwitchEventSubClient : ITwitchEvents
 
                 // A welcome after session_reconnect carries the existing subscriptions over;
                 // subscribing again would only earn a 409 per type.
-                EventSubWebSocketClient? old = Interlocked.Exchange(ref _Retiring, null);
-                if (old is not null)
+                // Don't close the old socket here: that cancels its read and drops any notification
+                // still in its buffer. Twitch closes it, and the handler wired in
+                // FollowReconnectUrlAsync disposes it then.
+                if (Interlocked.Exchange(ref _Retiring, null) is not null)
                 {
-                    await old.CloseAsync(CancellationToken.None).ConfigureAwait(false);
                     _Log.LogInfo("[EventSub] Moved to reconnect_url; subscriptions carried over.");
                     break;
                 }
@@ -280,6 +279,8 @@ public class TwitchEventSubClient : ITwitchEvents
         EventSubWebSocketClient old = _Ws;
         // Twitch closes the old socket itself once the new one is welcomed; that is not an outage.
         old.OnDisconnected -= HandleDisconnected;
+        // Its receive loop has drained by the time this fires, so disposing loses nothing.
+        old.OnDisconnected += _reason => _ = old.CloseAsync(CancellationToken.None);
 
         EventSubWebSocketClient? stale = Interlocked.Exchange(ref _Retiring, old);
         if (stale is not null) await stale.CloseAsync(CancellationToken.None).ConfigureAwait(false);
