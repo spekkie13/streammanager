@@ -51,7 +51,7 @@ public class SpotifyPlaybackSnapshotTests
     {
         _Handler.Enqueue(HttpStatusCode.NoContent, "");
 
-        PlaybackSnapshot snapshot = await CreateClient().GetPlaybackSnapshotAsync(Url);
+        PlaybackSnapshot snapshot = await CreateClient().GetPlaybackSnapshotAsync(Url, TestContext.Current.CancellationToken);
 
         Assert.Equal(NowPlayingStatus.NothingPlaying, snapshot.Status);
         Assert.Null(snapshot.Track);
@@ -66,7 +66,7 @@ public class SpotifyPlaybackSnapshotTests
     {
         _Handler.Enqueue(status, """{"error":{"status":429,"message":"rate limited"}}""");
 
-        PlaybackSnapshot snapshot = await CreateClient().GetPlaybackSnapshotAsync(Url);
+        PlaybackSnapshot snapshot = await CreateClient().GetPlaybackSnapshotAsync(Url, TestContext.Current.CancellationToken);
 
         // The old code turned every one of these into a silent null, indistinguishable from an idle player.
         Assert.Equal(NowPlayingStatus.Unavailable, snapshot.Status);
@@ -78,7 +78,7 @@ public class SpotifyPlaybackSnapshotTests
     {
         _Handler.Enqueue(HttpStatusCode.OK, TrackJson("U Are The High", "Coone"));
 
-        PlaybackSnapshot snapshot = await CreateClient().GetPlaybackSnapshotAsync(Url);
+        PlaybackSnapshot snapshot = await CreateClient().GetPlaybackSnapshotAsync(Url, TestContext.Current.CancellationToken);
 
         Assert.Equal(NowPlayingStatus.Playing, snapshot.Status);
         Assert.Equal("U Are The High", snapshot.Track!.Name);
@@ -97,7 +97,7 @@ public class SpotifyPlaybackSnapshotTests
     {
         _Handler.Enqueue(HttpStatusCode.OK, """{"is_playing":true,"currently_playing_type":"episode","item":null}""");
 
-        PlaybackSnapshot snapshot = await CreateClient().GetPlaybackSnapshotAsync(Url);
+        PlaybackSnapshot snapshot = await CreateClient().GetPlaybackSnapshotAsync(Url, TestContext.Current.CancellationToken);
 
         Assert.Equal(NowPlayingStatus.NothingPlaying, snapshot.Status);
         Assert.Equal("", snapshot.ToNowPlaying().Display);
@@ -111,7 +111,7 @@ public class SpotifyPlaybackSnapshotTests
              "artists":[{"name":"A"},{"name":"B"}],"album":{"name":"Alb"}}}
             """);
 
-        NowPlayingResult nowPlaying = (await CreateClient().GetPlaybackSnapshotAsync(Url)).ToNowPlaying();
+        NowPlayingResult nowPlaying = (await CreateClient().GetPlaybackSnapshotAsync(Url, TestContext.Current.CancellationToken)).ToNowPlaying();
 
         Assert.Equal("A & B", nowPlaying.Artist);
         Assert.Equal("Track by A & B", nowPlaying.Display);
@@ -128,8 +128,8 @@ public class SpotifyPlaybackSnapshotTests
 
         CustomSpotifyHttpClient client = CreateClient();
         HttpResponseMessage response = method == "PUT"
-            ? await client.PutAsync("https://api.spotify.com/v1/me/player/pause", null)
-            : await client.PostAsync("https://api.spotify.com/v1/me/player/next", null);
+            ? await client.PutAsync("https://api.spotify.com/v1/me/player/pause", null, TestContext.Current.CancellationToken)
+            : await client.PostAsync("https://api.spotify.com/v1/me/player/next", null, TestContext.Current.CancellationToken);
 
         Assert.True(response.IsSuccessStatusCode);
         Assert.Equal(2, _Handler.RequestCount);
@@ -143,7 +143,7 @@ public class SpotifyPlaybackSnapshotTests
         _Handler.Enqueue(HttpStatusCode.OK, "");
 
         await CreateClient().PutAsync("https://api.spotify.com/v1/me/player/play",
-            new StringContent("""{"uris":["spotify:track:x"]}"""));
+            new StringContent("""{"uris":["spotify:track:x"]}"""), TestContext.Current.CancellationToken);
 
         // An HttpContent instance can only be sent once, so the retry needs a buffered copy - without
         // it the replay throws instead of reaching Spotify.

@@ -98,12 +98,12 @@ public class ObsWebSocket(WebsocketClient wsConnection, Logger logger) : IObsWeb
         OnDisconnected?.Invoke(sender,
             d.CloseStatus == null
                 ? new ObsDisconnectionInfo(ObsCloseCodes.UnknownReason, "Unknown", d)
-                : new ObsDisconnectionInfo((ObsCloseCodes)d.CloseStatus, d.CloseStatusDescription, d));
+                : new ObsDisconnectionInfo((ObsCloseCodes)d.CloseStatus, d.CloseStatusDescription ?? "Unknown", d));
     }
 
     private void WebsocketMessageHandler(object? sender, ResponseMessage e)
     {
-        if (e.MessageType != WebSocketMessageType.Text)
+        if (e.MessageType != WebSocketMessageType.Text || e.Text is null)
         {
             return;
         }

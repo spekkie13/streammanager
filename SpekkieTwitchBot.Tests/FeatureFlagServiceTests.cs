@@ -59,7 +59,7 @@ public class FeatureFlagServiceTests : IDisposable
     public async Task IsEnabled_NoFile_ReturnsFalse()
     {
         using FeatureFlagService svc = Create();
-        await svc.InitializeAsync();
+        await svc.InitializeAsync(TestContext.Current.CancellationToken);
         Assert.False(svc.IsEnabled("Marathon"));
     }
 
@@ -68,8 +68,8 @@ public class FeatureFlagServiceTests : IDisposable
     {
         using FeatureFlagService svc = await CreateWithJson("""{"Marathon": true}""");
 
-        await File.WriteAllTextAsync(_FlagsPath, "NOT_JSON");
-        await Task.Delay(700); // wait for debounce (500ms) + read margin
+        await File.WriteAllTextAsync(_FlagsPath, "NOT_JSON", TestContext.Current.CancellationToken);
+        await Task.Delay(700, TestContext.Current.CancellationToken); // wait for debounce (500ms) + read margin
 
         Assert.True(svc.IsEnabled("Marathon"));
         // A single file write can raise multiple FileSystemWatcher events that the 500ms debounce

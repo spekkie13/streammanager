@@ -36,11 +36,11 @@ public class BaseReviewQueueServiceTests : IDisposable
     {
         BaseReviewQueueService queue = Create();
 
-        await queue.EnqueueAsync(Entry("a", isSub: false));
-        await queue.EnqueueAsync(Entry("b", isSub: false));
-        await queue.EnqueueAsync(Entry("c", isSub: false));
+        await queue.EnqueueAsync(Entry("a", isSub: false), TestContext.Current.CancellationToken);
+        await queue.EnqueueAsync(Entry("b", isSub: false), TestContext.Current.CancellationToken);
+        await queue.EnqueueAsync(Entry("c", isSub: false), TestContext.Current.CancellationToken);
 
-        IReadOnlyList<BaseReviewEntry> snapshot = await queue.SnapshotAsync();
+        IReadOnlyList<BaseReviewEntry> snapshot = await queue.SnapshotAsync(TestContext.Current.CancellationToken);
         Assert.Equal(new[] { "a", "b", "c" }, snapshot.Select(e => e.UserName));
     }
 
@@ -49,11 +49,11 @@ public class BaseReviewQueueServiceTests : IDisposable
     {
         BaseReviewQueueService queue = Create();
 
-        await queue.EnqueueAsync(Entry("nonsub1", isSub: false));
-        await queue.EnqueueAsync(Entry("nonsub2", isSub: false));
-        int position = await queue.EnqueueAsync(Entry("sub1", isSub: true));
+        await queue.EnqueueAsync(Entry("nonsub1", isSub: false), TestContext.Current.CancellationToken);
+        await queue.EnqueueAsync(Entry("nonsub2", isSub: false), TestContext.Current.CancellationToken);
+        int position = await queue.EnqueueAsync(Entry("sub1", isSub: true), TestContext.Current.CancellationToken);
 
-        IReadOnlyList<BaseReviewEntry> snapshot = await queue.SnapshotAsync();
+        IReadOnlyList<BaseReviewEntry> snapshot = await queue.SnapshotAsync(TestContext.Current.CancellationToken);
         Assert.Equal(new[] { "sub1", "nonsub1", "nonsub2" }, snapshot.Select(e => e.UserName));
         Assert.Equal(1, position);
     }
@@ -63,11 +63,11 @@ public class BaseReviewQueueServiceTests : IDisposable
     {
         BaseReviewQueueService queue = Create();
 
-        await queue.EnqueueAsync(Entry("sub1", isSub: true));
-        await queue.EnqueueAsync(Entry("nonsub1", isSub: false));
-        int position = await queue.EnqueueAsync(Entry("sub2", isSub: true));
+        await queue.EnqueueAsync(Entry("sub1", isSub: true), TestContext.Current.CancellationToken);
+        await queue.EnqueueAsync(Entry("nonsub1", isSub: false), TestContext.Current.CancellationToken);
+        int position = await queue.EnqueueAsync(Entry("sub2", isSub: true), TestContext.Current.CancellationToken);
 
-        IReadOnlyList<BaseReviewEntry> snapshot = await queue.SnapshotAsync();
+        IReadOnlyList<BaseReviewEntry> snapshot = await queue.SnapshotAsync(TestContext.Current.CancellationToken);
         Assert.Equal(new[] { "sub1", "sub2", "nonsub1" }, snapshot.Select(e => e.UserName));
         Assert.Equal(2, position);
     }
@@ -78,14 +78,14 @@ public class BaseReviewQueueServiceTests : IDisposable
     public async Task DequeueAsync_ReturnsFrontAndRemovesIt()
     {
         BaseReviewQueueService queue = Create();
-        await queue.EnqueueAsync(Entry("a", isSub: false));
-        await queue.EnqueueAsync(Entry("b", isSub: false));
+        await queue.EnqueueAsync(Entry("a", isSub: false), TestContext.Current.CancellationToken);
+        await queue.EnqueueAsync(Entry("b", isSub: false), TestContext.Current.CancellationToken);
 
-        BaseReviewEntry? first = await queue.DequeueAsync();
+        BaseReviewEntry? first = await queue.DequeueAsync(TestContext.Current.CancellationToken);
 
         Assert.NotNull(first);
         Assert.Equal("a", first!.UserName);
-        IReadOnlyList<BaseReviewEntry> snapshot = await queue.SnapshotAsync();
+        IReadOnlyList<BaseReviewEntry> snapshot = await queue.SnapshotAsync(TestContext.Current.CancellationToken);
         Assert.Equal(new[] { "b" }, snapshot.Select(e => e.UserName));
     }
 
@@ -93,18 +93,18 @@ public class BaseReviewQueueServiceTests : IDisposable
     public async Task DequeueAsync_EmptyQueue_ReturnsNull()
     {
         BaseReviewQueueService queue = Create();
-        Assert.Null(await queue.DequeueAsync());
+        Assert.Null(await queue.DequeueAsync(TestContext.Current.CancellationToken));
     }
 
     [Fact]
     public async Task ClearAsync_EmptiesQueue()
     {
         BaseReviewQueueService queue = Create();
-        await queue.EnqueueAsync(Entry("a", isSub: false));
+        await queue.EnqueueAsync(Entry("a", isSub: false), TestContext.Current.CancellationToken);
 
-        await queue.ClearAsync();
+        await queue.ClearAsync(TestContext.Current.CancellationToken);
 
-        Assert.Empty(await queue.SnapshotAsync());
+        Assert.Empty(await queue.SnapshotAsync(TestContext.Current.CancellationToken));
     }
 
     // ── Persistence ────────────────────────────────────────────
@@ -113,12 +113,12 @@ public class BaseReviewQueueServiceTests : IDisposable
     public async Task Queue_PersistsAcrossInstances()
     {
         BaseReviewQueueService queue = Create();
-        await queue.EnqueueAsync(Entry("nonsub", isSub: false));
-        await queue.EnqueueAsync(Entry("sub", isSub: true, tier: "2000"));
+        await queue.EnqueueAsync(Entry("nonsub", isSub: false), TestContext.Current.CancellationToken);
+        await queue.EnqueueAsync(Entry("sub", isSub: true, tier: "2000"), TestContext.Current.CancellationToken);
 
         // A fresh instance pointed at the same file reloads the persisted queue.
         BaseReviewQueueService reloaded = Create();
-        IReadOnlyList<BaseReviewEntry> snapshot = await reloaded.SnapshotAsync();
+        IReadOnlyList<BaseReviewEntry> snapshot = await reloaded.SnapshotAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(new[] { "sub", "nonsub" }, snapshot.Select(e => e.UserName));
         Assert.True(snapshot[0].IsSubscriber);

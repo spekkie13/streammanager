@@ -9,7 +9,6 @@ using SpekkieTwitchBot.Systems.Twitch.Abstractions;
 using SpekkieTwitchBot.Systems.Twitch.Abstractions.Auth;
 using SpekkieTwitchBot.Systems.Twitch.Infrastructure.EventSub;
 using SpekkieTwitchBot.Systems.Twitch.Models.Auth;
-using Xunit.Abstractions;
 
 namespace SpekkieTwitchBot.Tests;
 
@@ -76,7 +75,7 @@ public class EventSubReconnectLocalHarness(ITestOutputHelper output)
 
         // Let the boot token die of old age, so the reconnect cannot be leaning on it.
         output.WriteLine(">>> waiting out the 15s boot timeout");
-        await Task.Delay(TimeSpan.FromSeconds(17));
+        await Task.Delay(TimeSpan.FromSeconds(17), TestContext.Current.CancellationToken);
 
         output.WriteLine(">>> killing the socket");
         log.Clear();
@@ -92,7 +91,7 @@ public class EventSubReconnectLocalHarness(ITestOutputHelper output)
 
         // A deliberate shutdown must not start another retry.
         log.Clear();
-        await Task.Delay(TimeSpan.FromSeconds(3));
+        await Task.Delay(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
         Assert.DoesNotContain(log, l => l.Contains("Reconnect scheduled", StringComparison.Ordinal));
     }
 

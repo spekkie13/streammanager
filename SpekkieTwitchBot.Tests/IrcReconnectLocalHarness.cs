@@ -7,7 +7,6 @@ using SpekkieTwitchBot.Systems.Twitch.Abstractions.Auth;
 using SpekkieTwitchBot.Systems.Twitch.Infrastructure.Chat;
 using SpekkieTwitchBot.Systems.Twitch.Infrastructure.Chat.Irc;
 using SpekkieTwitchBot.Systems.Twitch.Models.Auth;
-using Xunit.Abstractions;
 
 namespace SpekkieTwitchBot.Tests;
 
@@ -66,7 +65,7 @@ public class IrcReconnectLocalHarness(ITestOutputHelper output)
 
         // Let the boot token die of old age, so the reconnect cannot be leaning on it.
         output.WriteLine(">>> waiting out the 15s boot timeout");
-        await Task.Delay(TimeSpan.FromSeconds(17));
+        await Task.Delay(TimeSpan.FromSeconds(17), TestContext.Current.CancellationToken);
 
         // Drop the socket the way Twitch does. Going through the transport (not chat.DisconnectAsync)
         // makes this an unexpected drop rather than a deliberate shutdown.

@@ -41,7 +41,7 @@ public class SpotifyCommandHandlerTests
     [InlineData("moderator")]
     public async Task SpotifyHealth_NonBroadcaster_IsRefusedWithoutCallingSpotify(string username)
     {
-        string result = await CreateHandler().HandleSpotifyHealthCommand(username);
+        string result = await CreateHandler().HandleSpotifyHealthCommand(username, TestContext.Current.CancellationToken);
 
         Assert.Contains("only available for the broadcaster", result);
         _Spotify.Verify(s => s.GetNowPlayingAsync(It.IsAny<CancellationToken>()), Times.Never);
@@ -54,7 +54,7 @@ public class SpotifyCommandHandlerTests
         _Spotify.Setup(s => s.GetNowPlayingAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new NowPlayingResult(NowPlayingStatus.Playing, "Behind", "Stormerz"));
 
-        string result = await CreateHandler().HandleSpotifyHealthCommand("STREAMERdude");
+        string result = await CreateHandler().HandleSpotifyHealthCommand("STREAMERdude", TestContext.Current.CancellationToken);
 
         Assert.DoesNotContain("only available", result);
         Assert.Contains("Behind by Stormerz", result);
@@ -66,7 +66,7 @@ public class SpotifyCommandHandlerTests
         _Spotify.Setup(s => s.GetNowPlayingAsync(It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new NowPlayingResult(NowPlayingStatus.Playing, "Behind", "Stormerz"));
 
-        string result = await CreateHandler().HandleSpotifyHealthCommand(Broadcaster);
+        string result = await CreateHandler().HandleSpotifyHealthCommand(Broadcaster, TestContext.Current.CancellationToken);
 
         Assert.Contains("Spotify OK", result);
         // Nothing to reconcile when Spotify already says it is playing.
@@ -80,7 +80,7 @@ public class SpotifyCommandHandlerTests
                 .ReturnsAsync(NowPlayingResult.NothingPlaying);
         _LocalProbe.Setup(p => p.Probe()).Returns(new LocalSpotifyState(true, false, "Spotify Premium"));
 
-        string result = await CreateHandler().HandleSpotifyHealthCommand(Broadcaster);
+        string result = await CreateHandler().HandleSpotifyHealthCommand(Broadcaster, TestContext.Current.CancellationToken);
 
         Assert.Contains("Nothing playing", result);
         Assert.DoesNotContain("Private session", result);
@@ -94,7 +94,7 @@ public class SpotifyCommandHandlerTests
                 .ReturnsAsync(NowPlayingResult.NothingPlaying);
         _LocalProbe.Setup(p => p.Probe()).Returns(new LocalSpotifyState(true, true, "Stormerz - Behind"));
 
-        string result = await CreateHandler().HandleSpotifyHealthCommand(Broadcaster);
+        string result = await CreateHandler().HandleSpotifyHealthCommand(Broadcaster, TestContext.Current.CancellationToken);
 
         Assert.Contains("not visible to the bot", result);
         Assert.Contains("Private session", result);
@@ -108,7 +108,7 @@ public class SpotifyCommandHandlerTests
         _Spotify.Setup(s => s.GetNowPlayingAsync(It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new HttpRequestException("boom"));
 
-        string result = await CreateHandler().HandleSpotifyHealthCommand(Broadcaster);
+        string result = await CreateHandler().HandleSpotifyHealthCommand(Broadcaster, TestContext.Current.CancellationToken);
 
         Assert.Contains("unavailable", result);
     }
@@ -120,7 +120,7 @@ public class SpotifyCommandHandlerTests
     [Fact]
     public async Task Broadcaster_ComesFromConfig_NotAHardcodedName()
     {
-        string result = await CreateHandler("someoneelse").HandleSpotifyHealthCommand("itsspekkie");
+        string result = await CreateHandler("someoneelse").HandleSpotifyHealthCommand("itsspekkie", TestContext.Current.CancellationToken);
 
         Assert.Contains("only available for the broadcaster", result);
         _Spotify.Verify(s => s.GetNowPlayingAsync(It.IsAny<CancellationToken>()), Times.Never);
@@ -136,7 +136,7 @@ public class SpotifyCommandHandlerTests
                 .ReturnsAsync(NowPlayingResult.NothingPlaying);
         _LocalProbe.Setup(p => p.Probe()).Returns(LocalSpotifyState.Unknown);
 
-        await CreateHandler().HandleSpotifyHealthCommand(Broadcaster);
+        await CreateHandler().HandleSpotifyHealthCommand(Broadcaster, TestContext.Current.CancellationToken);
 
         _Tokens.Verify(t => t.ReadIdentityAsync(It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
@@ -149,9 +149,9 @@ public class SpotifyCommandHandlerTests
     {
         SpotifyCommandHandler handler = CreateHandler(configured);
 
-        Assert.Contains("only available for the broadcaster", await handler.HandleSpotifyHealthCommand(""));
-        Assert.Contains("only available for the broadcaster", await handler.HandleSpotifyHealthCommand("anyone"));
-        Assert.Contains("broadcaster", await handler.HandlePlaySpecificSongCommand("song", "anyone"));
+        Assert.Contains("only available for the broadcaster", await handler.HandleSpotifyHealthCommand("", TestContext.Current.CancellationToken));
+        Assert.Contains("only available for the broadcaster", await handler.HandleSpotifyHealthCommand("anyone", TestContext.Current.CancellationToken));
+        Assert.Contains("broadcaster", await handler.HandlePlaySpecificSongCommand("song", "anyone", TestContext.Current.CancellationToken));
 
         _Spotify.Verify(s => s.PlaySpecificSongAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -164,7 +164,7 @@ public class SpotifyCommandHandlerTests
         _Spotify.Setup(s => s.PlaySpecificSongAsync("songuri", It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
 
-        string result = await CreateHandler().HandlePlaySpecificSongCommand("songuri", Broadcaster);
+        string result = await CreateHandler().HandlePlaySpecificSongCommand("songuri", Broadcaster, TestContext.Current.CancellationToken);
 
         Assert.Contains("songuri", result);
         Assert.Contains("started", result);
@@ -173,7 +173,7 @@ public class SpotifyCommandHandlerTests
     [Fact]
     public async Task PlaySpecificSong_NonAdminUser_ReturnsBroadcasterOnlyMessageAndDoesNotPlay()
     {
-        string result = await CreateHandler().HandlePlaySpecificSongCommand("songuri", "randomviewer");
+        string result = await CreateHandler().HandlePlaySpecificSongCommand("songuri", "randomviewer", TestContext.Current.CancellationToken);
 
         Assert.Contains("broadcaster", result);
         _Spotify.Verify(s => s.PlaySpecificSongAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -185,7 +185,7 @@ public class SpotifyCommandHandlerTests
         _Spotify.Setup(s => s.PlaySpecificSongAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
 
-        string result = await CreateHandler().HandlePlaySpecificSongCommand("song", "STREAMERDUDE");
+        string result = await CreateHandler().HandlePlaySpecificSongCommand("song", "STREAMERDUDE", TestContext.Current.CancellationToken);
 
         Assert.NotEqual("", result);
     }
@@ -196,7 +196,7 @@ public class SpotifyCommandHandlerTests
     public async Task PauseMusic_Success_ReturnsPausedMessage()
     {
         _Spotify.Setup(s => s.PausePlayerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        string result = await CreateHandler().HandlePauseMusicCommand();
+        string result = await CreateHandler().HandlePauseMusicCommand(TestContext.Current.CancellationToken);
         Assert.Equal("Player paused...", result);
     }
 
@@ -204,7 +204,7 @@ public class SpotifyCommandHandlerTests
     public async Task PauseMusic_Failure_ReturnsErrorMessage()
     {
         _Spotify.Setup(s => s.PausePlayerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(false);
-        string result = await CreateHandler().HandlePauseMusicCommand();
+        string result = await CreateHandler().HandlePauseMusicCommand(TestContext.Current.CancellationToken);
         Assert.Equal("Player not paused due to an error...", result);
     }
 
@@ -212,7 +212,7 @@ public class SpotifyCommandHandlerTests
     public async Task ResumeMusic_Success_ReturnsResumedMessage()
     {
         _Spotify.Setup(s => s.ResumePlayerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
-        string result = await CreateHandler().HandleResumeMusicCommand();
+        string result = await CreateHandler().HandleResumeMusicCommand(TestContext.Current.CancellationToken);
         Assert.Equal("Player resumed...", result);
     }
 }

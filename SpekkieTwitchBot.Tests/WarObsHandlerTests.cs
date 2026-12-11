@@ -33,7 +33,7 @@ public class WarObsHandlerTests
 
         Register();
 
-        await _Bus.PublishAsync(new WarStateChangedEvent("inWar", "us", "them"));
+        await _Bus.PublishAsync(new WarStateChangedEvent("inWar", "us", "them"), TestContext.Current.CancellationToken);
 
         _Obs.Verify(o => o.SetSceneItemEnabled(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<bool>()), Times.Never);
     }
@@ -49,7 +49,7 @@ public class WarObsHandlerTests
 
         Register();
 
-        await _Bus.PublishAsync(new WarStateChangedEvent("inWar", "us", "them"));
+        await _Bus.PublishAsync(new WarStateChangedEvent("inWar", "us", "them"), TestContext.Current.CancellationToken);
 
         _Obs.Verify(o => o.SetSceneItemEnabled("Gaming", 20, true), Times.Once);
     }
@@ -63,7 +63,7 @@ public class WarObsHandlerTests
 
         Register();
 
-        await _Bus.PublishAsync(new WarStateChangedEvent("inWar", "us", "them"));
+        await _Bus.PublishAsync(new WarStateChangedEvent("inWar", "us", "them"), TestContext.Current.CancellationToken);
 
         _Obs.Verify(o => o.SetSceneItemEnabled("Gaming", 10, false), Times.Once);
         _Obs.Verify(o => o.SetSceneItemEnabled("Gaming", 20, true), Times.Once);
@@ -77,7 +77,7 @@ public class WarObsHandlerTests
 
         Register();
 
-        await _Bus.PublishAsync(new WarStateChangedEvent("notInWar", null, null));
+        await _Bus.PublishAsync(new WarStateChangedEvent("notInWar", null, null), TestContext.Current.CancellationToken);
 
         _Obs.Verify(o => o.SetSceneItemEnabled(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<bool>()), Times.Never);
     }

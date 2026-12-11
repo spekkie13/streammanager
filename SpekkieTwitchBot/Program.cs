@@ -110,7 +110,6 @@ public static class Program
         if (winner != op)
         {
             Probe.Log($"WithTimeout TIMEOUT: {name}");
-            // Let op: op draait mogelijk nog door (non-cooperative). Dit is OK; je hebt nu wél diagnose.
             throw new TimeoutException($"{name} timed out after {timeout.TotalSeconds:0}s");
         }
 

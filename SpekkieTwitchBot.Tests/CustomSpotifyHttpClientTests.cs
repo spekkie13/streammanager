@@ -48,7 +48,7 @@ public class CustomSpotifyHttpClientTests
         CustomSpotifyHttpClient client = CreateClient();
 
         for (int i = 0; i < 3; i++)
-            await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null));
+            await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null, TestContext.Current.CancellationToken));
 
         // The whole point of the fix: one attempt, then silence until a human intervenes.
         _Auth.Verify(a => a.FixAuth(It.IsAny<SpotifyAuth>()), Times.Once);
@@ -60,12 +60,12 @@ public class CustomSpotifyHttpClientTests
         FailAuthWith(Revoked());
         CustomSpotifyHttpClient client = CreateClient();
 
-        await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null));
+        await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null, TestContext.Current.CancellationToken));
 
         // Second call is served from the gate, not the catch block - it must still carry the flag,
         // otherwise SpotifyHostedService would fall through to its generic "retrying" branch.
         SpotifyAuthException ex = await Assert.ThrowsAsync<SpotifyAuthException>(
-            () => client.PutAsync("https://example.invalid", null));
+            () => client.PutAsync("https://example.invalid", null, TestContext.Current.CancellationToken));
 
         Assert.True(ex.RequiresReauthorization);
     }
@@ -77,7 +77,7 @@ public class CustomSpotifyHttpClientTests
         CustomSpotifyHttpClient client = CreateClient();
 
         for (int i = 0; i < 3; i++)
-            await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null));
+            await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null, TestContext.Current.CancellationToken));
 
         _Logger.Verify(
             l => l.LogError(It.Is<string>(m => m.Contains("Re-authorization required"))),
@@ -90,14 +90,14 @@ public class CustomSpotifyHttpClientTests
         FailAuthWith(Revoked());
         CustomSpotifyHttpClient client = CreateClient();
 
-        await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null));
-        await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null));
+        await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null, TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null, TestContext.Current.CancellationToken));
         _Auth.Verify(a => a.FixAuth(It.IsAny<SpotifyAuth>()), Times.Once);
 
         // Tools/Reauth-Spotify.ps1 rewriting Spotify.json is what this simulates.
         _AuthFileStamp = _AuthFileStamp.AddMinutes(1);
 
-        await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null));
+        await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null, TestContext.Current.CancellationToken));
         _Auth.Verify(a => a.FixAuth(It.IsAny<SpotifyAuth>()), Times.Exactly(2));
     }
 
@@ -108,7 +108,7 @@ public class CustomSpotifyHttpClientTests
         CustomSpotifyHttpClient client = CreateClient();
 
         for (int i = 0; i < 3; i++)
-            await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null));
+            await Assert.ThrowsAsync<SpotifyAuthException>(() => client.PutAsync("https://example.invalid", null, TestContext.Current.CancellationToken));
 
         // Held off by the 5-minute cooldown, not the re-auth gate.
         _Auth.Verify(a => a.FixAuth(It.IsAny<SpotifyAuth>()), Times.Once);

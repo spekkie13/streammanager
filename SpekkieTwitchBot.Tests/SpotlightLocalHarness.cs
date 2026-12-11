@@ -7,7 +7,6 @@ using SpekkieClassLibrary.Overlay;
 using SpekkieTwitchBot.General.FileHandling;
 using SpekkieTwitchBot.General.FileHandling.Common;
 using SpekkieTwitchBot.Systems.Overlay;
-using Xunit.Abstractions;
 
 namespace SpekkieTwitchBot.Tests;
 

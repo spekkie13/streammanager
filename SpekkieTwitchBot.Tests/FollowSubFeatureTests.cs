@@ -281,9 +281,14 @@ public class FollowSubFeatureTests
     public async Task HandleSub_PausesSpotify()
     {
         _Api.Setup(a => a.GetSubscriberCount(It.IsAny<CancellationToken>())).ReturnsAsync(100);
-        _Spotify.Setup(s => s.PausePlayerAsync(It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        TaskCompletionSource paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _Spotify.Setup(s => s.PausePlayerAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => paused.TrySetResult())
+            .ReturnsAsync(true);
 
-        await CreateFeature().HandleSubAsync(Sub(SubKind.New), CancellationToken.None);
+        using FollowSubFeature feature = CreateFeature();
+        await feature.HandleSubAsync(Sub(SubKind.New), CancellationToken.None);
+        await paused.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         _Spotify.Verify(s => s.PausePlayerAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
