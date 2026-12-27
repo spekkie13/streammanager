@@ -17,6 +17,7 @@ using SpekkieTwitchBot.Systems.Twitch.Abstractions;
 using SpekkieTwitchBot.Systems.Twitch.Abstractions.Auth;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.BaseReview;
+using SpekkieTwitchBot.Systems.Twitch.Application.Features.Giveaway;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.Marathon;
 using SpekkieTwitchBot.ClashOfClans.StatsBot;
 using SpekkieTwitchBot.General.FileHandling.Clash;
@@ -190,6 +191,7 @@ public static class Program
                 // Features + Router
                 // -----------------------
                 services.AddSingleton<BaseReviewQueueService>();
+                services.AddSingleton<GiveawayService>();
                 services.AddSingleton<ChannelPointsFeature>();
                 services.AddSingleton<FollowSubFeature>();
                 services.AddSingleton<ChatCommandFeature>();
@@ -247,6 +249,8 @@ public static class Program
                 services.AddSingleton<IClashCommandHandler>(sp => sp.GetRequiredService<ClashCommandHandler>());
                 services.AddSingleton<AfkCommandHandler>();
                 services.AddSingleton<IAfkCommandHandler>(sp => sp.GetRequiredService<AfkCommandHandler>());
+                services.AddSingleton<GiveawayCommandHandler>();
+                services.AddSingleton<IGiveawayCommandHandler>(sp => sp.GetRequiredService<GiveawayCommandHandler>());
                 services.AddSingleton<GeneralCommandHandler>();
                 services.AddSingleton<IGeneralCommandHandler>(sp => sp.GetRequiredService<GeneralCommandHandler>());
                 services.AddSingleton<ICommandPermissionService, CommandPermissionService>();

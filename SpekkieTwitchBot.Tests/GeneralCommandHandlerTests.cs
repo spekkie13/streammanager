@@ -32,13 +32,14 @@ public class GeneralCommandHandlerTests
     private readonly Mock<TwitchCommandHandler> _Twitch = new(MockBehavior.Loose, null!, null!, null!);
     private readonly Mock<ClashCommandHandler> _Clash = new(MockBehavior.Loose, null!, null!, null!);
     private readonly Mock<IAfkCommandHandler> _Afk = new();
+    private readonly Mock<IGiveawayCommandHandler> _Giveaway = new();
     private readonly Mock<ITwitchFileReader> _TwitchFileReader = new();
 
     private GeneralCommandHandler CreateHandler() => new(
         _Reader.Object, _Writer.Object,
         _Text.Object, _Spotify.Object, _Obs.Object,
         _Timer.Object, _Twitch.Object, _Clash.Object,
-        _Afk.Object, _TwitchFileReader.Object);
+        _Afk.Object, _Giveaway.Object, _TwitchFileReader.Object);
 
     private static ChatCommandReceived Cmd(string command, string args = "", string user = "viewer") =>
         new("mid", "uid", user, UserRole.Viewer, command, args, $"!{command} {args}");
@@ -58,6 +59,30 @@ public class GeneralCommandHandlerTests
         string result = await CreateHandler().HandleCommand(Cmd("AFGELEID"), CancellationToken.None);
 
         Assert.Contains("6", result);
+    }
+
+    [Theory]
+    [InlineData("giveaway")]
+    [InlineData("enter")]
+    public async Task HandleCommand_GiveawayAndEnter_BothEnterTheCaller(string command)
+    {
+        _Giveaway.Setup(g => g.HandleEnterCommand("uid", "viewer", It.IsAny<CancellationToken>()))
+                 .ReturnsAsync("entered");
+
+        string result = await CreateHandler().HandleCommand(Cmd(command), CancellationToken.None);
+
+        Assert.Equal("entered", result);
+    }
+
+    [Fact]
+    public async Task HandleCommand_Draw_PassesArgsAndRole()
+    {
+        _Giveaway.Setup(g => g.HandleDrawCommand("clear", UserRole.Viewer, It.IsAny<CancellationToken>()))
+                 .ReturnsAsync("drawn");
+
+        string result = await CreateHandler().HandleCommand(Cmd("draw", "clear"), CancellationToken.None);
+
+        Assert.Equal("drawn", result);
     }
 
     [Fact]

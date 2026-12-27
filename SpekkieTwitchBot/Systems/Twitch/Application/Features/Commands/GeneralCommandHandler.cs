@@ -16,6 +16,7 @@ public class GeneralCommandHandler(
     ITwitchCommandHandler twitchCommandHandler,
     IClashCommandHandler clashCommandHandler,
     IAfkCommandHandler afkCommandHandler,
+    IGiveawayCommandHandler giveawayCommandHandler,
     ITwitchFileReader twitchFileReader)
     : IGeneralCommandHandler
 {
@@ -65,6 +66,10 @@ public class GeneralCommandHandler(
             ["!back"]       = afkCommandHandler.HandleBackCommand,
 
             ["!war"]          = _ => Task.FromResult(clashCommandHandler.HandleSetWarStatsCommand(commandArgs)),
+
+            ["!giveaway"] = t => giveawayCommandHandler.HandleEnterCommand(command.UserId, username, t),
+            ["!enter"]    = t => giveawayCommandHandler.HandleEnterCommand(command.UserId, username, t),
+            ["!draw"]     = t => giveawayCommandHandler.HandleDrawCommand(commandArgs, command.Role, t),
 
             ["!subgoal"] = HandleSubGoalCommand,
             ["!subdoel"] = HandleSubGoalCommand,
