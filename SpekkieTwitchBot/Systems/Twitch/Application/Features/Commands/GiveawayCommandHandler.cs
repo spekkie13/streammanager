@@ -9,7 +9,7 @@ public class GiveawayCommandHandler(GiveawayService giveaway) : IGiveawayCommand
 {
     public async Task<string> HandleEnterCommand(string userId, string username, CancellationToken ct)
     {
-        (bool added, int count) = await giveaway.EnterAsync(new GiveawayEntry(userId, username), ct);
+        (bool added, int count) = await giveaway.EnterAsync(new GiveawayEntry(userId, username, DateTimeOffset.UtcNow), ct);
         return added
             ? $"You're in the giveaway! Entries: {count} | Je doet mee met de giveaway! Deelnemers: {count}"
             : "You've already entered the giveaway. | Je doet al mee met de giveaway.";

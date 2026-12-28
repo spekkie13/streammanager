@@ -27,7 +27,7 @@ if ($null -eq $settings.MinimumWatchMinutes) {
 }
 
 $redirectUri = 'http://127.0.0.1:4203'
-$authUrl = 'https://accounts.google.com/o/oauth2/v2/auth?response_type=code&access_type=offline&prompt=consent' +
+$authUrl = 'https://accounts.google.com/o/oauth2/v2/auth?response_type=code&access_type=offline&prompt=select_account%20consent' +
     '&client_id='    + [uri]::EscapeDataString($settings.ClientId) +
     '&scope='        + [uri]::EscapeDataString('https://www.googleapis.com/auth/youtube.force-ssl') +
     '&redirect_uri=' + [uri]::EscapeDataString($redirectUri)

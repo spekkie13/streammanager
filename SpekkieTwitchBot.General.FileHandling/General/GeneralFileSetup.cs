@@ -14,7 +14,7 @@ public class GeneralFileSetup
     {
         _FileSetup = fileSetup;
         SetupCounterFiles();
-        SetupLogFile();
+        SetupLogDir();
     }
 
     private void SetupCounterFiles()
@@ -28,15 +28,11 @@ public class GeneralFileSetup
             _FileSetup.CreateFile(file);
     }
 
-    private void SetupLogFile()
+    private void SetupLogDir()
     {
         string dir = $"{BaseDir}{OutputDir}{Path.DirectorySeparatorChar}Log";
-        string file = $"{dir}/log.txt";
 
         if (!_FileSetup.DirExists(dir))
             _FileSetup.CreateDir(dir);
-
-        if (!_FileSetup.FileExists(file))
-            _FileSetup.CreateFile(file);
     }
 }

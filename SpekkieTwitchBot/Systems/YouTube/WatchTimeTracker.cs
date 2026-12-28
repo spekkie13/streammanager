@@ -58,6 +58,18 @@ public sealed class WatchTimeTracker
             return _state.FirstSeen.TryGetValue(userId, out DateTimeOffset first) && now > first ? now - first : TimeSpan.Zero;
     }
 
+    /// <summary>Forgets viewers first seen before the cutoff. Returns how many were removed.</summary>
+    public int RemoveOlderThan(DateTimeOffset cutoff)
+    {
+        lock (_gate)
+        {
+            List<string> expired = _state.FirstSeen.Where(p => p.Value < cutoff).Select(p => p.Key).ToList();
+            foreach (string userId in expired) _state.FirstSeen.Remove(userId);
+            if (expired.Count > 0) Save();
+            return expired.Count;
+        }
+    }
+
     private void Save()
     {
         try

@@ -86,6 +86,23 @@ public sealed class ChatOverlayService(
         }
     }
 
+    /// <summary>Drops messages from before the cutoff. Returns how many were removed.</summary>
+    public int RemoveOlderThan(DateTimeOffset cutoff)
+    {
+        lock (_gate)
+        {
+            int removed = 0;
+            while (_buffer.TryPeek(out ChatOverlayMessage? oldest) &&
+                   DateTimeOffset.Parse(oldest.At, CultureInfo.InvariantCulture) < cutoff)
+            {
+                _buffer.Dequeue();
+                removed++;
+            }
+            if (removed > 0) _dirty = true;
+            return removed;
+        }
+    }
+
     /// <summary>Filters out commands, the bot's own messages, and known third-party bots.</summary>
     public static bool ShouldInclude(ChatMessageReceived e, string botName)
     {

@@ -87,6 +87,22 @@ public sealed class GiveawayService
         }
     }
 
+    /// <summary>Drops entries from before the cutoff. Returns how many were removed.</summary>
+    public async Task<int> RemoveOlderThanAsync(DateTimeOffset cutoff, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            int removed = _entries.RemoveAll(e => e.EnteredAt < cutoff);
+            if (removed > 0) await PersistAsync(ct);
+            return removed;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     private async Task PersistAsync(CancellationToken ct)
     {
         try
@@ -109,7 +125,11 @@ public sealed class GiveawayService
             if (string.IsNullOrWhiteSpace(json)) return;
 
             List<GiveawayEntry>? loaded = JsonSerializer.Deserialize<List<GiveawayEntry>>(json, OverlayJson.Options);
-            if (loaded != null) _entries.AddRange(loaded);
+            if (loaded == null) return;
+
+            // Entries saved before EnteredAt existed can't be newer than the file they are in.
+            DateTimeOffset savedAt = File.GetLastWriteTimeUtc(_filePath);
+            _entries.AddRange(loaded.Select(e => e.EnteredAt == default ? e with { EnteredAt = savedAt } : e));
         }
         catch (Exception ex)
         {

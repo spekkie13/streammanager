@@ -105,6 +105,22 @@ public sealed class BaseReviewQueueService
         }
     }
 
+    /// <summary>Drops entries from before the cutoff. Returns how many were removed.</summary>
+    public async Task<int> RemoveOlderThanAsync(DateTimeOffset cutoff, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            int removed = _entries.RemoveAll(e => e.RedeemedAt < cutoff);
+            if (removed > 0) await PersistAsync(ct);
+            return removed;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     private async Task PersistAsync(CancellationToken ct)
     {
         try

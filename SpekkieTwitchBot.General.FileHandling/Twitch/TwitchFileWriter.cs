@@ -64,6 +64,10 @@ public class TwitchFileWriter(ITextFileWriter fileWriter) : ITwitchFileWriter
         WriteActivityHtml();
 
         string displayPath = $"{BaseDir}{OutputDir}{Path.DirectorySeparatorChar}LatestSubDisplay.txt";
+        // Rewritten with the same text on every start; keep the file's date at when the sub happened,
+        // because DataCleanupService goes by it.
+        if (File.Exists(displayPath) && File.ReadAllText(displayPath) == subText) return;
+
         using FileStream fs = new(displayPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
         using StreamWriter sw = new(fs);
         sw.Write(subText);

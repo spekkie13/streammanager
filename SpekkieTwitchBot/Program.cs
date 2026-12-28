@@ -33,6 +33,7 @@ using SpekkieTwitchBot.Systems.StreamStats;
 using SpekkieTwitchBot.Systems.Twitch.Infrastructure.EventSub;
 using SpekkieTwitchBot.Systems.StreamElements;
 using SpekkieTwitchBot.Systems.Overlay;
+using SpekkieTwitchBot.Systems.Privacy;
 using SpekkieClassLibrary.Events;
 using SpekkieTwitchBot.Systems.OBS.Websocket;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands.Interfaces;
@@ -148,6 +149,9 @@ public static class Program
                 // -----------------------
                 // Core
                 // -----------------------
+                // Registered first: hosted services start in order, and this one deletes expired data.
+                services.AddHostedService<DataCleanupService>();
+
                 services.AddSingleton<FeatureFlagService>();
                 services.AddSingleton<IFeatureFlagService>(sp => sp.GetRequiredService<FeatureFlagService>());
 
