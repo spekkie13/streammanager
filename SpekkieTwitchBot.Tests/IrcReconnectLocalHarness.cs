@@ -60,9 +60,9 @@ public class IrcReconnectLocalHarness(ITestOutputHelper output)
             await chat.ConnectAsync(bootCts.Token);
         }
 
-        // ConnectAsync only returns once PASS/NICK/CAP/JOIN are all away, so this is already settled.
+        // Health goes Ok only once Twitch echoes the JOIN, i.e. the login was accepted.
         Assert.True(await WaitFor(log, "SEND: JOIN #", TimeSpan.FromSeconds(10)), "never joined on the first connect");
-        Assert.Equal(HealthState.Ok, StateOf(health));
+        Assert.True(await WaitForOk(health, TimeSpan.FromSeconds(10)), "Twitch never confirmed the JOIN");
 
         // Let the boot token die of old age, so the reconnect cannot be leaning on it.
         output.WriteLine(">>> waiting out the 15s boot timeout");
@@ -78,7 +78,7 @@ public class IrcReconnectLocalHarness(ITestOutputHelper output)
             "no reconnect was scheduled after the drop");
         Assert.True(await WaitFor(log, "Reconnected to #", TimeSpan.FromSeconds(60)),
             "the reconnect loop never got back into the channel");
-        Assert.Equal(HealthState.Ok, StateOf(health));
+        Assert.True(await WaitForOk(health, TimeSpan.FromSeconds(10)), "Twitch never confirmed the rejoin");
 
         // The socket is genuinely usable again: SendRawAsync throws if it is not open.
         await chat.SendAsync($"reconnect harness ok {DateTime.Now:HH:mm:ss}", CancellationToken.None);
@@ -88,6 +88,17 @@ public class IrcReconnectLocalHarness(ITestOutputHelper output)
 
     private static HealthState StateOf(HealthRegistry health) =>
         health.Snapshot().First(e => e.Name == HealthComponents.TwitchChat).State;
+
+    private static async Task<bool> WaitForOk(HealthRegistry health, TimeSpan timeout)
+    {
+        DateTime deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (StateOf(health) == HealthState.Ok) return true;
+            await Task.Delay(200);
+        }
+        return false;
+    }
 
     private static async Task<bool> WaitFor(ConcurrentQueue<string> log, string fragment, TimeSpan timeout)
     {

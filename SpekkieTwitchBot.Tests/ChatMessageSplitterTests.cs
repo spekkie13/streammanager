@@ -70,6 +70,19 @@ public class ChatMessageSplitterTests
     }
 
     [Fact]
+    public void Split_HardSplit_NeverCutsAnEmojiInHalf()
+    {
+        // One 'x' first puts a surrogate pair across the hard-split boundary.
+        string message = "x" + string.Concat(Enumerable.Repeat("😀", ChatMessageSplitter.MaxLength));
+
+        IReadOnlyList<string> chunks = ChatMessageSplitter.Split(message);
+
+        Assert.Equal(message, string.Concat(chunks));
+        Assert.All(chunks, c => Assert.False(char.IsHighSurrogate(c[^1]), "chunk ends on half an emoji"));
+        Assert.All(chunks, c => Assert.True(c.Length <= ChatMessageSplitter.MaxLength));
+    }
+
+    [Fact]
     public void Split_EmptyMessage_ReturnsSingleEmptyChunk()
     {
         IReadOnlyList<string> chunks = ChatMessageSplitter.Split("");

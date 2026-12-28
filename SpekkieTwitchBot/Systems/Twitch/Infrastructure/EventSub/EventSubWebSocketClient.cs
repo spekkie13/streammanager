@@ -68,15 +68,6 @@ public sealed class EventSubWebSocketClient(Logger logger)
         _Cts = null;
     }
 
-    public void ForceReconnect(string reason)
-    {
-        _ = Task.Run(async () =>
-        {
-            OnDisconnected?.Invoke(reason);
-            await CloseAsync(CancellationToken.None).ConfigureAwait(false);
-        });
-    }
-
     private async Task ReceiveLoop(CancellationToken ct)
     {
         try

@@ -24,14 +24,15 @@ public sealed class TwitchIrcChatClient : ITwitchChat
     private string _Oauth = "";
     private string _Channel = "";
     private string _Bot = "";
-    private bool _Configured;
 
     // The token handed to ConnectAsync is a 15s boot timeout (see TwitchHostedService.WithTimeout),
     // so it cannot govern reconnects that happen hours later. The client owns its own lifetime
-    // instead, cancelled only by DisconnectAsync.
+    // instead, cancelled only by DisconnectAsync. Never replaced: a reconnect loop's captured token
+    // must stay the one DisconnectAsync cancels.
     private readonly CancellationTokenSource _Lifetime = new();
     private readonly ReconnectBackoff _Backoff = new();
     private int _Reconnecting;
+    private int _JoinConfirmed;
     private volatile bool _ShuttingDown;
 
     public event Func<ChatCommandReceived, Task>? OnChatCommandReceived;
@@ -67,22 +68,48 @@ public sealed class TwitchIrcChatClient : ITwitchChat
 
     public async Task ConnectAsync(CancellationToken ct)
     {
-        _ShuttingDown = false;
-        await ConnectCoreAsync(ct).ConfigureAwait(false);
+        // DisconnectAsync is final (host stop). Reviving here would start a retry loop nothing cancels.
+        if (_ShuttingDown) return;
+
+        // Missing credentials are a config error and should still fail the boot.
+        await EnsureConfigured(ct).ConfigureAwait(false);
+
+        try
+        {
+            await ConnectCoreAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            // A network blip at boot: the transport already fired OnDisconnected, so the reconnect
+            // loop owns it from here. Rethrowing would make the host stop the whole app.
+            _Log.LogError($"[IRC] Initial connect failed, retrying in the background: {ex.Message}");
+            ScheduleReconnect("initial connect failed");
+        }
     }
 
+    /// <summary>
+    /// Sends the login. Backoff reset and health Ok wait for Twitch to echo our JOIN (see
+    /// HandleRawLineAsync): an open socket says nothing about whether the token was accepted.
+    /// </summary>
     private async Task ConnectCoreAsync(CancellationToken ct)
     {
-        await EnsureConfigured(ct);
+        Interlocked.Exchange(ref _JoinConfirmed, 0);
         await _Transport.ConnectAsync(ct).ConfigureAwait(false);
-        await _Transport.SendRawAsync($"PASS {_Oauth}", ct).ConfigureAwait(false);
-        await _Transport.SendRawAsync($"NICK {_Bot}", ct).ConfigureAwait(false);
-        await _Transport.SendRawAsync("CAP REQ :twitch.tv/tags twitch.tv/commands twitch.tv/membership", ct)
-            .ConfigureAwait(false);
-        await _Transport.SendRawAsync($"JOIN #{_Channel}", ct).ConfigureAwait(false);
-
-        _Backoff.Reset();
-        _Health.Report(HealthComponents.TwitchChat, HealthState.Ok, $"Joined #{_Channel} as {_Bot}.");
+        try
+        {
+            await _Transport.SendRawAsync($"PASS {_Oauth}", ct).ConfigureAwait(false);
+            await _Transport.SendRawAsync($"NICK {_Bot}", ct).ConfigureAwait(false);
+            await _Transport.SendRawAsync("CAP REQ :twitch.tv/tags twitch.tv/commands twitch.tv/membership", ct)
+                .ConfigureAwait(false);
+            await _Transport.SendRawAsync($"JOIN #{_Channel}", ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            // A cancelled send (e.g. the 15s boot timeout) leaves the socket open. Close it, or the
+            // retry finds it "already connected" and sends PASS/NICK twice on one session.
+            await _Transport.DisconnectAsync(CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
     }
 
     /// <summary>
@@ -121,6 +148,8 @@ public sealed class TwitchIrcChatClient : ITwitchChat
 
                 try
                 {
+                    // Re-read the identity each time: the token may have been refreshed on disk.
+                    await EnsureConfigured(ct).ConfigureAwait(false);
                     await ConnectCoreAsync(ct).ConfigureAwait(false);
                     _Log.LogInfo($"[IRC] Reconnected to #{_Channel}.");
                     return;
@@ -136,6 +165,11 @@ public sealed class TwitchIrcChatClient : ITwitchChat
         finally
         {
             Interlocked.Exchange(ref _Reconnecting, 0);
+
+            // A drop while this loop was still running was swallowed by the guard in
+            // ScheduleReconnect; catch it here or chat stays dead for the rest of the stream.
+            if (!_ShuttingDown && !ct.IsCancellationRequested && !_Transport.IsConnected)
+                ScheduleReconnect("dropped while reconnecting");
         }
     }
 
@@ -161,33 +195,36 @@ public sealed class TwitchIrcChatClient : ITwitchChat
                 .ConfigureAwait(false);
     }
 
-    private async Task EnsureConfigured(CancellationToken ct)
+    internal async Task EnsureConfigured(CancellationToken ct)
     {
-        if (_Configured) return;
+        TwitchGeneralFile identity = await _Tokens.ReadIdentityAsync(ct);
 
-        _Identity = await _Tokens.ReadIdentityAsync(ct);
-
-        _Channel = (_Identity.BroadcasterName ?? _Identity.BotName ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(_Channel))
+        // Built in locals: SendAsync and the ROOMSTATE check read the fields from other threads
+        // during a reconnect, and must never see a half-normalised value like "#channel".
+        string channel = (identity.BroadcasterName ?? identity.BotName ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(channel))
             throw new InvalidOperationException("No Channel Name found. Expected BroadcasterName or BotName");
-        if (_Channel.StartsWith("#")) _Channel = _Channel[1..];
+        if (channel.StartsWith("#")) channel = channel[1..];
 
-        _Bot = (_Identity.BotName ?? _Identity.BroadcasterName ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(_Bot))
+        string bot = (identity.BotName ?? identity.BroadcasterName ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(bot))
             throw new InvalidOperationException("No BotName/BroadcasterName found for IRC NICK");
 
-        _Oauth = (_Identity.ImplicitOAuth ?? "").Trim();
-        if (string.IsNullOrWhiteSpace(_Oauth))
+        string oauth = (identity.ImplicitOAuth ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(oauth))
             throw new InvalidOperationException("No OAuth Token found. Expected ImplicitOAuth Token");
-        if (!_Oauth.StartsWith("oauth:", StringComparison.OrdinalIgnoreCase))
-            _Oauth = "oauth:" + _Oauth;
+        if (!oauth.StartsWith("oauth:", StringComparison.OrdinalIgnoreCase))
+            oauth = "oauth:" + oauth;
+
+        _Identity = identity;
+        _Channel = channel;
+        _Bot = bot;
+        _Oauth = oauth;
 
         _Log.LogInfo($"[IRC] Configured bot='{_Bot}', channel='#{_Channel}', oauthPrefixOk={_Oauth.StartsWith("oauth:", StringComparison.OrdinalIgnoreCase)}");
-
-        _Configured = true;
     }
 
-    private async Task HandleRawLineAsync(string line)
+    internal async Task HandleRawLineAsync(string line)
     {
         // 1) PING/PONG
         if (line.StartsWith("PING", StringComparison.Ordinal))
@@ -203,12 +240,29 @@ public sealed class TwitchIrcChatClient : ITwitchChat
             return;
         }
 
+        // ROOMSTATE arrives only after the login was accepted and the JOIN succeeded: the real
+        // "connected". Not our JOIN echo: Twitch names us by the token's owner, not by NICK.
+        // Parsed, not a substring match, so a chat message containing "ROOMSTATE #x" can't spoof it.
+        // Only the first ROOMSTATE per connection counts: later ones are mod setting changes (slow
+        // mode, emote-only) and must not flip a Down health back to Ok.
+        IrcMessage parsed = IrcMessage.Parse(line);
+        if (parsed.Command == "ROOMSTATE" &&
+            string.Equals(parsed.Channel, $"#{_Channel}", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Interlocked.Exchange(ref _JoinConfirmed, 1) == 0)
+            {
+                _Backoff.Reset();
+                _Health.Report(HealthComponents.TwitchChat, HealthState.Ok, $"Joined #{_Channel} as {_Bot}.");
+            }
+            return;
+        }
+
         // 2) Alleen PRIVMSG voor MVP
         if (!line.Contains("PRIVMSG", StringComparison.Ordinal))
             return;
 
         // 3) Parse IRC ⇾ domein event
-        IrcMessage msg = IrcMessage.Parse(line);
+        IrcMessage msg = parsed;
 
         ChatMessageReceived chat = new ChatMessageReceived(
             MessageId: msg.Tags.GetValueOrDefault("id", ""),
