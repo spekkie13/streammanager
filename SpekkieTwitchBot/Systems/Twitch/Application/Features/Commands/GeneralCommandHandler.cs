@@ -1,6 +1,7 @@
 using SpekkieClassLibrary.Twitch;
 using SpekkieTwitchBot.General.FileHandling.General;
 using SpekkieTwitchBot.General.FileHandling.Twitch.Interface;
+using SpekkieTwitchBot.Systems.Chat;
 using SpekkieTwitchBot.Systems.Twitch.Abstractions.Models;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands.Interfaces;
 
@@ -16,9 +17,13 @@ public class GeneralCommandHandler(
     ITwitchCommandHandler twitchCommandHandler,
     IClashCommandHandler clashCommandHandler,
     IAfkCommandHandler afkCommandHandler,
+    IGiveawayCommandHandler giveawayCommandHandler,
+    IRewardCommandHandler rewardCommandHandler,
     ITwitchFileReader twitchFileReader)
     : IGeneralCommandHandler
 {
+    public const string UnknownCommand = "Unknown command";
+
     public async Task<string> HandleCommand(ChatCommandReceived command, CancellationToken ct)
     {
         string username = command.Username;
@@ -38,9 +43,11 @@ public class GeneralCommandHandler(
             ["!next"]       = spotifyCommandHandler.HandleNextSongCommand,
             ["!prev"]       = spotifyCommandHandler.HandlePrevSongCommand,
             ["!queue"]      = spotifyCommandHandler.HandleGetQueueCommand,
-            ["!sr"]         = t => spotifyCommandHandler.HandleSongRequestCommand(commandArgs, command.UserId, username, t),
-            ["!playsong"]   = t => spotifyCommandHandler.HandlePlaySpecificSongCommand(commandArgs, username, t),
-            ["!spotifyhealth"] = t => spotifyCommandHandler.HandleSpotifyHealthCommand(username, t),
+            ["!sr"]         = t => rewardCommandHandler.CheckWatchTime(command) is { } refusal
+                ? Task.FromResult(refusal)
+                : spotifyCommandHandler.HandleSongRequestCommand(commandArgs, command.UserId, username, t),
+            ["!playsong"]   = t => BroadcasterOnly(owner => spotifyCommandHandler.HandlePlaySpecificSongCommand(commandArgs, username, t, owner)),
+            ["!spotifyhealth"] = t => BroadcasterOnly(owner => spotifyCommandHandler.HandleSpotifyHealthCommand(username, t, owner)),
 
             ["!createredemption"] = _ => twitchCommandHandler.HandleCreateRedemptionCommand(commandArgs),
             ["!uptime"]           = twitchCommandHandler.HandleUptimeCommand,
@@ -66,14 +73,31 @@ public class GeneralCommandHandler(
 
             ["!war"]          = _ => Task.FromResult(clashCommandHandler.HandleSetWarStatsCommand(commandArgs)),
 
+            ["!giveaway"] = t => giveawayCommandHandler.HandleEnterCommand(command.UserId, username, command.Platform, t),
+            ["!enter"]    = t => giveawayCommandHandler.HandleEnterCommand(command.UserId, username, command.Platform, t),
+            ["!draw"]     = t => giveawayCommandHandler.HandleDrawCommand(commandArgs, command.Role, command.Platform, t),
+
+            ["!basereview"] = t => rewardCommandHandler.HandleBaseReviewCommand(command, t),
+            ["!hydrate"]    = _ => Task.FromResult(rewardCommandHandler.HandleHydrateCommand(command)),
+
             ["!subgoal"] = HandleSubGoalCommand,
             ["!subdoel"] = HandleSubGoalCommand,
         };
 
         if (!commandHandlers.TryGetValue(commandText, out Func<CancellationToken, Task<string>>? handler))
-            return "Unknown command";
+            return UnknownCommand;
 
         return await handler(ct).ConfigureAwait(false);
+
+        // The handlers recognise the broadcaster by name. That's safe on Twitch, where names are unique,
+        // but anyone can take any display name on YouTube, so there only the channel owner flag counts.
+        Task<string> BroadcasterOnly(Func<bool, Task<string>> run)
+        {
+            if (command.Platform != ChatPlatform.YouTube) return run(false);
+            return command.Role == UserRole.Broadcaster
+                ? run(true)
+                : Task.FromResult("This command is only available for the broadcaster.");
+        }
 
         string HandleCommandsCommand()
         {

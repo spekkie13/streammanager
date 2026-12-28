@@ -1,7 +1,7 @@
 ﻿using SpekkieClassLibrary.Twitch;
 using SpekkieClassLibrary.Twitch.Commands;
 using SpekkieTwitchBot.General.FileHandling;
-using SpekkieTwitchBot.Systems.Twitch.Abstractions;
+using SpekkieTwitchBot.Systems.Chat;
 using SpekkieTwitchBot.Systems.Twitch.Abstractions.Models;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands;
 using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands.Interfaces;
@@ -9,7 +9,7 @@ using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands.Interfaces;
 namespace SpekkieTwitchBot.Systems.Twitch.Application.Features;
 
 public sealed class ChatCommandFeature(
-    ITwitchChat chat,
+    IChatGateway chat,
     ITextCommandHandler text,
     IGeneralCommandHandler general,
     ICommandPermissionService permissions,
@@ -26,7 +26,7 @@ public sealed class ChatCommandFeature(
         {
             if (e.Role < UserRole.Moderator)
             {
-                await chat.ReplyAsync(e.MessageId, "You don't have permission to manage commands.", cancellationToken);
+                await ReplyAsync(e, "You don't have permission to manage commands.", cancellationToken);
                 return;
             }
 
@@ -39,8 +39,8 @@ public sealed class ChatCommandFeature(
 
             if (string.IsNullOrWhiteSpace(action) || string.IsNullOrWhiteSpace(commandName))
             {
-                await chat.ReplyAsync(
-                    e.MessageId,
+                await ReplyAsync(
+                    e,
                     "Usage: !command <add|remove|edit> <name> <reply>",
                     cancellationToken
                 );
@@ -49,14 +49,14 @@ public sealed class ChatCommandFeature(
 
             string adminReply = text.AddCommand(action, commandName, replyMessage);
             if (!string.IsNullOrWhiteSpace(adminReply))
-                await chat.ReplyAsync(e.MessageId, adminReply, cancellationToken);
+                await ReplyAsync(e, adminReply, cancellationToken);
 
             return;
         }
 
         if (!permissions.IsAllowed(command, e.Role))
         {
-            await chat.ReplyAsync(e.MessageId, $"You don't have permission to use {command}.", cancellationToken);
+            await ReplyAsync(e, $"You don't have permission to use {command}.", cancellationToken);
             return;
         }
 
@@ -67,12 +67,18 @@ public sealed class ChatCommandFeature(
                 ? text.HandleCommand(e)
                 : await general.HandleCommand(e, cancellationToken);
 
-            await chat.ReplyAsync(e.MessageId, reply, cancellationToken);
+            // Every YouTube message costs API quota; don't spend it on typos and other bots' commands.
+            if (e.Platform == ChatPlatform.YouTube && reply == GeneralCommandHandler.UnknownCommand) return;
+
+            await ReplyAsync(e, reply, cancellationToken);
         }
         catch (Exception ex)
         {
             log.LogError($"[Command] {command} threw: {ex.Message}");
-            await chat.ReplyAsync(e.MessageId, $"Something went wrong executing {command}.", cancellationToken);
+            await ReplyAsync(e, $"Something went wrong executing {command}.", cancellationToken);
         }
     }
+
+    private Task ReplyAsync(ChatCommandReceived e, string message, CancellationToken ct) =>
+        chat.ReplyAsync(e.Platform, e.MessageId, e.Username, message, ct);
 }

@@ -2,6 +2,7 @@ using SpekkieClassLibrary.Twitch;
 using SpekkieTwitchBot.General.FileHandling;
 using SpekkieTwitchBot.General.FileHandling.Common;
 using SpekkieTwitchBot.General.FileHandling.Twitch.Interface;
+using SpekkieTwitchBot.Systems.Chat;
 using SpekkieTwitchBot.Systems.Twitch.Abstractions;
 using SpekkieTwitchBot.Systems.Twitch.Models.Events;
 using SpotifyAuthService;
@@ -9,7 +10,7 @@ using SpotifyAuthService;
 namespace SpekkieTwitchBot.Systems.Twitch.Application.Features;
 
 public class FollowSubFeature(
-    ITwitchChat chat,
+    IChatGateway chat,
     ITwitchChannelInfoClient api,
     ITwitchFileWriter files,
     ITwitchFileReader fileReader,
@@ -121,7 +122,7 @@ public class FollowSubFeature(
         await files.WriteTotalFollowersAsync(totalFollowers, cancellationToken);
         files.WriteLatestFollowerHtml(e.UserName, totalFollowers);
         
-        await chat.SendAsync(message: $"Thanks for the follow {e.UserName}", cancellationToken);
+        await chat.SendAsync(ChatPlatform.Twitch, $"Thanks for the follow {e.UserName}", cancellationToken);
     }
 
     public async Task HandleSubAsync(SubHappened e, CancellationToken cancellationToken = default)
@@ -133,18 +134,18 @@ public class FollowSubFeature(
         string latestSubscriber = FormatLatestSub(e);
         await files.WriteMostRecentSubscriberAsync(latestSubscriber, cancellationToken);
 
-        int previous = _CurrentSubCount;
+        // Atomic: a Twitch sub and a YouTube membership can arrive at the same moment.
         int increment = e.Kind == SubKind.CommunityGift ? e.GiftCount : 1;
-        _CurrentSubCount += increment;
+        int current = Interlocked.Add(ref _CurrentSubCount, increment);
 
-        await files.WriteTotalSubscribersAsync(_CurrentSubCount, cancellationToken);
-        files.WriteLatestSubHtml(latestSubscriber, _CurrentSubCount);
-        StreamGoalsConfig? goals = await WriteSubGoalAsync(_CurrentSubCount, cancellationToken);
+        await files.WriteTotalSubscribersAsync(current, cancellationToken);
+        files.WriteLatestSubHtml(latestSubscriber, current);
+        StreamGoalsConfig? goals = await WriteSubGoalAsync(current, cancellationToken);
 
-        await chat.SendAsync(message: FormatChatThanks(e), cancellationToken);
+        await chat.SendAsync(e.Platform, FormatChatThanks(e), cancellationToken);
 
         if (goals != null)
-            await AnnounceSubGoalReachedAsync(goals.SubGoal, previous, _CurrentSubCount, cancellationToken);
+            await AnnounceSubGoalReachedAsync(goals.SubGoal, current - increment, current, cancellationToken);
     }
 
     private async Task<StreamGoalsConfig?> WriteSubGoalAsync(int current, CancellationToken ct)
@@ -175,11 +176,20 @@ public class FollowSubFeature(
         if (next != null)
             message += $" — Next goal: {next.Goal} subs for {next.RewardEn}!";
 
-        await chat.SendAsync(message, ct);
+        await chat.BroadcastAsync(message, ct);
     }
 
     private static string FormatLatestSub(SubHappened e)
     {
+        // "Subscribed" means something else (and free) on YouTube.
+        if (e.Platform == ChatPlatform.YouTube)
+            return e.Kind switch
+            {
+                SubKind.Resub => $"{e.RecipientUserName} has been a member for {e.TotalMonths ?? 0} months",
+                SubKind.CommunityGift => $"{e.GifterUserName ?? "Someone"} gifted {e.GiftCount} memberships",
+                _ => $"{e.RecipientUserName} became a member"
+            };
+
         return e.Kind switch
         {
             SubKind.New => $"{e.RecipientUserName} subscribed (Tier {HumanTier(e.Tier)})",
@@ -204,6 +214,14 @@ public class FollowSubFeature(
     
     private static string FormatChatThanks(SubHappened e)
     {
+        if (e.Platform == ChatPlatform.YouTube)
+            return e.Kind switch
+            {
+                SubKind.Resub => $"Thanks for {e.TotalMonths ?? 0} months of membership, {e.RecipientUserName}! ❤️",
+                SubKind.CommunityGift => $"Insane! Thanks {e.GifterUserName ?? "friend"} for gifting {e.GiftCount} memberships! 🎁",
+                _ => $"Welcome {e.RecipientUserName}! Thanks for becoming a member ❤️"
+            };
+
         return e.Kind switch
         {
             SubKind.New => $"Welcome {e.RecipientUserName}! Thanks for subscribing ❤️",

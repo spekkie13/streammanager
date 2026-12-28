@@ -1,6 +1,6 @@
 using EventTimerService;
 using SpekkieTwitchBot.General.FileHandling;
-using SpekkieTwitchBot.Systems.Twitch.Abstractions;
+using SpekkieTwitchBot.Systems.Chat;
 using SpekkieTwitchBot.Systems.Twitch.Models.Events;
 
 namespace SpekkieTwitchBot.Systems.Twitch.Application.Features.Marathon;
@@ -8,7 +8,7 @@ namespace SpekkieTwitchBot.Systems.Twitch.Application.Features.Marathon;
 public sealed class MarathonTimerFeature(
     IEventTimerService timer,
     IMarathonTimeCalculator calculator,
-    ITwitchChat chat,
+    IChatGateway chat,
     Logger logger,
     IFeatureFlagService featureFlags)
 {
@@ -24,7 +24,7 @@ public sealed class MarathonTimerFeature(
             ? e.GifterUserName ?? "someone"
             : e.RecipientUserName;
 
-        await chat.SendAsync(FormatAddedMessage(who, added), ct);
+        await chat.SendAsync(e.Platform, FormatAddedMessage(who, added), ct);
         logger.LogInfo($"[MarathonTimer] +{added.TotalMinutes:0.##} min via {e.Kind} (Tier {e.Tier}) by {who}");
     }
 
@@ -37,11 +37,12 @@ public sealed class MarathonTimerFeature(
         timer.AddTime(added);
 
         string who = e.IsAnonymous ? "anonymous" : e.UserName;
-        await chat.SendAsync(FormatAddedMessage(who, added), ct);
+        await chat.SendAsync(ChatPlatform.Twitch, FormatAddedMessage(who, added), ct);
         logger.LogInfo($"[MarathonTimer] +{added.TotalMinutes:0.##} min via {e.Bits} bits by {who}");
     }
 
-    public async Task HandleDonationAsync(string userName, decimal euros, CancellationToken ct)
+    public async Task HandleDonationAsync(string userName, decimal euros, CancellationToken ct,
+        ChatPlatform platform = ChatPlatform.Twitch)
     {
         if (!featureFlags.IsEnabled("Marathon")) return;
         TimeSpan added = calculator.CalculateForDonation(euros);
@@ -49,7 +50,7 @@ public sealed class MarathonTimerFeature(
 
         timer.AddTime(added);
 
-        await chat.SendAsync(FormatAddedMessage(userName, added), ct);
+        await chat.SendAsync(platform, FormatAddedMessage(userName, added), ct);
         logger.LogInfo($"[MarathonTimer] +{added.TotalMinutes:0.##} min via €{euros} donation by {userName}");
     }
 

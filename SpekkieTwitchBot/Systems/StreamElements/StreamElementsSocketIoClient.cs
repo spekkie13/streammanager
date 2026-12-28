@@ -157,7 +157,7 @@ public sealed class StreamElementsSocketIoClient(Logger logger, IHealthRegistry 
                 {
                     case '0': // SIO connect
                         logger.LogInfo("[SE WS] Socket.IO connected");
-                        health.Report(HealthComponents.StreamElements, HealthState.Ok, "Connected — listening for donations.");
+                        health.Report(HealthComponents.StreamElements, HealthState.Degraded, "Connected, logging in.");
                         OnSocketConnected?.Invoke();
                         break;
 

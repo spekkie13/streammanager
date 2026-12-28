@@ -34,11 +34,12 @@ public static class HealthComponents
     public const string Obs = "OBS";
     public const string StreamElements = "StreamElements";
     public const string TwitchChat = "Twitch chat";
+    public const string YouTube = "YouTube";
     public const string EventSub = "EventSub";
     public const string ClashApi = "Clash API";
 
     public static readonly IReadOnlyList<string> DisplayOrder =
-        [Spotify, Obs, StreamElements, TwitchChat, EventSub, ClashApi];
+        [Spotify, Obs, StreamElements, TwitchChat, EventSub, YouTube, ClashApi];
 }
 
 public interface IHealthRegistry

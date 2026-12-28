@@ -56,6 +56,7 @@ public sealed class ChatOverlayService(
         ChatOverlayMessage msg = new()
         {
             Id = e.MessageId,
+            Platform = e.Platform.ToString().ToLowerInvariant(),
             User = e.Username,
             Login = e.Login,
             UserId = e.UserId,
@@ -82,6 +83,23 @@ public sealed class ChatOverlayService(
             if (_buffer.Count >= MaxMessages) _buffer.Dequeue();
             _buffer.Enqueue(msg);
             _dirty = true;
+        }
+    }
+
+    /// <summary>Drops messages from before the cutoff. Returns how many were removed.</summary>
+    public int RemoveOlderThan(DateTimeOffset cutoff)
+    {
+        lock (_gate)
+        {
+            int removed = 0;
+            while (_buffer.TryPeek(out ChatOverlayMessage? oldest) &&
+                   DateTimeOffset.Parse(oldest.At, CultureInfo.InvariantCulture) < cutoff)
+            {
+                _buffer.Dequeue();
+                removed++;
+            }
+            if (removed > 0) _dirty = true;
+            return removed;
         }
     }
 

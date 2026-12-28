@@ -3,6 +3,7 @@ namespace SpekkieClassLibrary.Overlay;
 public class ChatOverlayMessage
 {
     public string Id { get; set; } = "";
+    public string Platform { get; set; } = "twitch"; // "twitch" or "youtube"
     public string User { get; set; } = "";      // display name (proper-cased)
     public string Login { get; set; } = "";     // lowercase login
     public string UserId { get; set; } = "";     // stable identity for coloring/dedup

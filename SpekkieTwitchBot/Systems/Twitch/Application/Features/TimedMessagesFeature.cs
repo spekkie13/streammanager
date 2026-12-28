@@ -1,11 +1,11 @@
 using Newtonsoft.Json;
 using SpekkieClassLibrary.Twitch.Commands;
 using SpekkieTwitchBot.General.FileHandling.Common;
-using SpekkieTwitchBot.Systems.Twitch.Abstractions;
+using SpekkieTwitchBot.Systems.Chat;
 
 namespace SpekkieTwitchBot.Systems.Twitch.Application.Features;
 
-public class TimedMessagesFeature(ITwitchChat chat) : IDisposable
+public class TimedMessagesFeature(IChatGateway chat) : IDisposable
 {
     private static readonly string ConfigPath =
         Path.Combine(BotPaths.BaseDir, "Settings", "TimedMessages.json");
@@ -80,7 +80,7 @@ public class TimedMessagesFeature(ITwitchChat chat) : IDisposable
             while (!ct.IsCancellationRequested)
             {
                 await Task.Delay(TimeSpan.FromMinutes(intervalMinutes), ct);
-                await chat.SendAsync(message, ct);
+                await chat.BroadcastAsync(message, ct);
             }
         }
         catch (OperationCanceledException) { }

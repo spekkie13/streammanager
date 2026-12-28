@@ -32,13 +32,15 @@ public class GeneralCommandHandlerTests
     private readonly Mock<TwitchCommandHandler> _Twitch = new(MockBehavior.Loose, null!, null!, null!);
     private readonly Mock<ClashCommandHandler> _Clash = new(MockBehavior.Loose, null!, null!, null!);
     private readonly Mock<IAfkCommandHandler> _Afk = new();
+    private readonly Mock<IGiveawayCommandHandler> _Giveaway = new();
+    private readonly Mock<IRewardCommandHandler> _Rewards = new();
     private readonly Mock<ITwitchFileReader> _TwitchFileReader = new();
 
     private GeneralCommandHandler CreateHandler() => new(
         _Reader.Object, _Writer.Object,
         _Text.Object, _Spotify.Object, _Obs.Object,
         _Timer.Object, _Twitch.Object, _Clash.Object,
-        _Afk.Object, _TwitchFileReader.Object);
+        _Afk.Object, _Giveaway.Object, _Rewards.Object, _TwitchFileReader.Object);
 
     private static ChatCommandReceived Cmd(string command, string args = "", string user = "viewer") =>
         new("mid", "uid", user, UserRole.Viewer, command, args, $"!{command} {args}");
@@ -60,6 +62,30 @@ public class GeneralCommandHandlerTests
         Assert.Contains("6", result);
     }
 
+    [Theory]
+    [InlineData("giveaway")]
+    [InlineData("enter")]
+    public async Task HandleCommand_GiveawayAndEnter_BothEnterTheCaller(string command)
+    {
+        _Giveaway.Setup(g => g.HandleEnterCommand("uid", "viewer", SpekkieTwitchBot.Systems.Chat.ChatPlatform.Twitch, It.IsAny<CancellationToken>()))
+                 .ReturnsAsync("entered");
+
+        string result = await CreateHandler().HandleCommand(Cmd(command), CancellationToken.None);
+
+        Assert.Equal("entered", result);
+    }
+
+    [Fact]
+    public async Task HandleCommand_Draw_PassesArgsAndRole()
+    {
+        _Giveaway.Setup(g => g.HandleDrawCommand("clear", UserRole.Viewer, SpekkieTwitchBot.Systems.Chat.ChatPlatform.Twitch, It.IsAny<CancellationToken>()))
+                 .ReturnsAsync("drawn");
+
+        string result = await CreateHandler().HandleCommand(Cmd("draw", "clear"), CancellationToken.None);
+
+        Assert.Equal("drawn", result);
+    }
+
     [Fact]
     public async Task HandleAfgeleid_IncrementsCounterAndReturnsMessage()
     {
@@ -69,5 +95,21 @@ public class GeneralCommandHandlerTests
 
         _Writer.Verify(w => w.WriteAfgeleidCounter("4"));
         Assert.Equal("Spekkie is 4x afgeleid geweest", result);
+    }
+
+    // Display names aren't unique on YouTube: calling yourself after the streamer must not be enough.
+    [Theory]
+    [InlineData("playsong")]
+    [InlineData("spotifyhealth")]
+    public async Task HandleCommand_BroadcasterOnly_YouTubeViewerWithStreamerName_IsRefused(string command)
+    {
+        ChatCommandReceived cmd = Cmd(command, user: "itsspekkie") with
+        {
+            Platform = SpekkieTwitchBot.Systems.Chat.ChatPlatform.YouTube
+        };
+
+        string result = await CreateHandler().HandleCommand(cmd, CancellationToken.None);
+
+        Assert.Contains("only available for the broadcaster", result);
     }
 }

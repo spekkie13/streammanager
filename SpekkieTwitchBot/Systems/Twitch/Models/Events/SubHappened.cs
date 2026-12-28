@@ -1,4 +1,6 @@
-﻿namespace SpekkieTwitchBot.Systems.Twitch.Models.Events;
+﻿using SpekkieTwitchBot.Systems.Chat;
+
+namespace SpekkieTwitchBot.Systems.Twitch.Models.Events;
 
 public sealed record SubHappened(
     SubKind Kind,
@@ -14,7 +16,10 @@ public sealed record SubHappened(
     
     string? Message,
     DateTimeOffset Timestamp
-);
+)
+{
+    public ChatPlatform Platform { get; init; } = ChatPlatform.Twitch;
+}
 
 public enum SubKind
 {

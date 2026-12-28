@@ -78,6 +78,7 @@ public static class ChatOverlayHtml
           .badge.moderator   { background: #00ad03; }
           .badge.vip         { background: #e005b9; }
           .badge.subscriber  { background: #6441a5; }
+          .badge.youtube     { background: #ff0000; }
 
           .msg .user { font-weight: 700; margin-right: 2px; }
           .msg .sep  { margin-right: 6px; opacity: 0.7; }
@@ -143,7 +144,7 @@ public static class ChatOverlayHtml
               ["vip",         m.isVip],
               ["subscriber",  m.isSubscriber]
             ];
-            var html = "";
+            var html = m.platform === "youtube" ? '<span class="badge youtube">YT</span>' : "";
             for (var i = 0; i < order.length; i++) {
               if (order[i][1]) {
                 var label = order[i][0] === "subscriber" ? "sub" : order[i][0];
