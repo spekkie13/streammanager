@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SpekkieClassLibrary.Health;
 using SpekkieTwitchBot.General.FileHandling;
 using SpekkieTwitchBot.General.FileHandling.Common;
 using SpekkieTwitchBot.Systems.Twitch.Models.Events;
@@ -10,6 +11,7 @@ public sealed class StreamElementsClient
     private readonly StreamElementsSocketIoClient _Socket;
     private readonly FileReader _FileReader;
     private readonly Logger _Logger;
+    private readonly IHealthRegistry _Health;
 
     private CancellationToken _RunCt;
     private int _ReconnectAttempt;
@@ -20,11 +22,13 @@ public sealed class StreamElementsClient
     public StreamElementsClient(
         StreamElementsSocketIoClient socket,
         FileReader fileReader,
-        Logger logger)
+        Logger logger,
+        IHealthRegistry health)
     {
         _Socket = socket;
         _FileReader = fileReader;
         _Logger = logger;
+        _Health = health;
 
         _Socket.OnSocketConnected += HandleSocketConnected;
         _Socket.OnSocketEvent += HandleSocketEvent;
@@ -57,6 +61,8 @@ public sealed class StreamElementsClient
         if (string.IsNullOrWhiteSpace(jwt))
         {
             _Logger.LogError("[StreamElements] No JWT token in Settings/StreamElements.json — donations will not be tracked");
+            _Health.Report(HealthComponents.StreamElements, HealthState.Down,
+                "No usable JWT token in StreamElements.json. Tips are not counted.");
             return;
         }
 
@@ -90,17 +96,20 @@ public sealed class StreamElementsClient
                 TaskContinuationOptions.OnlyOnFaulted);
     }
 
-    private async Task ProcessEventAsync(string eventName, string dataJson, CancellationToken ct)
+    internal async Task ProcessEventAsync(string eventName, string dataJson, CancellationToken ct)
     {
         switch (eventName)
         {
             case "authenticated":
                 _ReconnectAttempt = 0;
                 _Logger.LogInfo("[StreamElements] Authenticated — listening for donations");
+                _Health.Report(HealthComponents.StreamElements, HealthState.Ok, "Logged in, listening for donations.");
                 break;
 
             case "unauthorized":
                 _Logger.LogError("[StreamElements] Authentication failed — check JWT token in StreamElements.json");
+                _Health.Report(HealthComponents.StreamElements, HealthState.Down,
+                    "Login rejected: put a new JWT token in StreamElements.json and restart. Tips are not counted.");
                 break;
 
             case "event":
