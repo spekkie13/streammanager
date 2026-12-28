@@ -25,7 +25,7 @@ public class MarathonTimerFeatureTests
     }
 
     private MarathonTimerFeature CreateFeature() =>
-        new(_Timer.Object, _Calculator.Object, _Chat.Object, _Logger.Object, _Flags.Object);
+        new(_Timer.Object, _Calculator.Object, new SpekkieTwitchBot.Systems.Chat.ChatGateway(_Chat.Object, Mock.Of<SpekkieTwitchBot.Systems.YouTube.IYouTubeChatSender>()), _Logger.Object, _Flags.Object);
 
     private static SubHappened Sub(SubKind kind = SubKind.New, string recipient = "viewer1",
         string? gifter = null, string tier = "1000") =>

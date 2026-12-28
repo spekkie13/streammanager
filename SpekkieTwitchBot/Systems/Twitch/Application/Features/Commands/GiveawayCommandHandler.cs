@@ -17,7 +17,7 @@ public class GiveawayCommandHandler(GiveawayService giveaway) : IGiveawayCommand
 
     public async Task<string> HandleDrawCommand(string commandArgs, UserRole role, CancellationToken ct)
     {
-        // Enforced here because commands missing from CommandPermissions.json are open to everyone.
+        // Enforced here so CommandPermissions.json can never open the draw to everyone.
         if (role < UserRole.Moderator)
             return "Only moderators can draw a giveaway winner.";
 

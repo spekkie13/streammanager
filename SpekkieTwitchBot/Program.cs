@@ -11,6 +11,7 @@ using SpekkieTwitchBot.General.FileHandling.Spotify;
 using SpekkieTwitchBot.General.FileHandling.Timer;
 using SpekkieTwitchBot.General.FileHandling.Twitch;
 using SpekkieTwitchBot.General.FileHandling.Twitch.Interface;
+using SpekkieTwitchBot.Systems.Chat;
 using SpekkieTwitchBot.Systems.OBS;
 using SpekkieTwitchBot.Systems.Twitch;
 using SpekkieTwitchBot.Systems.Twitch.Abstractions;
@@ -38,6 +39,7 @@ using SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands.Interfaces;
 using SpekkieClassLibrary.Health;
 using SpekkieTwitchBot.General.FileHandling.Health;
 using SpekkieTwitchBot.Systems.Health;
+using SpekkieTwitchBot.Systems.YouTube;
 using SpotifyAuthService;
 using WebsocketClient = Websocket.Client.WebsocketClient;
 
@@ -251,6 +253,8 @@ public static class Program
                 services.AddSingleton<IAfkCommandHandler>(sp => sp.GetRequiredService<AfkCommandHandler>());
                 services.AddSingleton<GiveawayCommandHandler>();
                 services.AddSingleton<IGiveawayCommandHandler>(sp => sp.GetRequiredService<GiveawayCommandHandler>());
+                services.AddSingleton<RewardCommandHandler>();
+                services.AddSingleton<IRewardCommandHandler>(sp => sp.GetRequiredService<RewardCommandHandler>());
                 services.AddSingleton<GeneralCommandHandler>();
                 services.AddSingleton<IGeneralCommandHandler>(sp => sp.GetRequiredService<GeneralCommandHandler>());
                 services.AddSingleton<ICommandPermissionService, CommandPermissionService>();
@@ -261,6 +265,19 @@ public static class Program
                 services.AddSingleton<TwitchIrcWebSocketTransport>();
                 services.AddSingleton<TwitchIrcChatClient>();
                 services.AddSingleton<ITwitchChat>(sp => sp.GetRequiredService<TwitchIrcChatClient>());
+
+                // -----------------------
+                // YouTube (own HttpClients: the shared one belongs to the Twitch/Spotify code)
+                // -----------------------
+                services.AddSingleton<YouTubeQuota>();
+                services.AddSingleton(sp => new YouTubeApi(new HttpClient(), sp.GetRequiredService<YouTubeQuota>()));
+                services.AddSingleton(sp => new EuroConverter(new HttpClient(), sp.GetRequiredService<Logger>()));
+                services.AddSingleton<YouTubeChatSender>();
+                services.AddSingleton<IYouTubeChatSender>(sp => sp.GetRequiredService<YouTubeChatSender>());
+                services.AddSingleton<WatchTimeTracker>();
+                services.AddSingleton<YouTubeEventRouter>();
+                services.AddHostedService<YouTubeHostedService>();
+                services.AddSingleton<IChatGateway, ChatGateway>();
 
                 // -----------------------
                 // Spotify

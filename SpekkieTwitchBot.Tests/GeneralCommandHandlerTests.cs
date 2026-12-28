@@ -33,13 +33,14 @@ public class GeneralCommandHandlerTests
     private readonly Mock<ClashCommandHandler> _Clash = new(MockBehavior.Loose, null!, null!, null!);
     private readonly Mock<IAfkCommandHandler> _Afk = new();
     private readonly Mock<IGiveawayCommandHandler> _Giveaway = new();
+    private readonly Mock<IRewardCommandHandler> _Rewards = new();
     private readonly Mock<ITwitchFileReader> _TwitchFileReader = new();
 
     private GeneralCommandHandler CreateHandler() => new(
         _Reader.Object, _Writer.Object,
         _Text.Object, _Spotify.Object, _Obs.Object,
         _Timer.Object, _Twitch.Object, _Clash.Object,
-        _Afk.Object, _Giveaway.Object, _TwitchFileReader.Object);
+        _Afk.Object, _Giveaway.Object, _Rewards.Object, _TwitchFileReader.Object);
 
     private static ChatCommandReceived Cmd(string command, string args = "", string user = "viewer") =>
         new("mid", "uid", user, UserRole.Viewer, command, args, $"!{command} {args}");
@@ -94,5 +95,21 @@ public class GeneralCommandHandlerTests
 
         _Writer.Verify(w => w.WriteAfgeleidCounter("4"));
         Assert.Equal("Spekkie is 4x afgeleid geweest", result);
+    }
+
+    // Display names aren't unique on YouTube: calling yourself after the streamer must not be enough.
+    [Theory]
+    [InlineData("playsong")]
+    [InlineData("spotifyhealth")]
+    public async Task HandleCommand_BroadcasterOnly_YouTubeViewerWithStreamerName_IsRefused(string command)
+    {
+        ChatCommandReceived cmd = Cmd(command, user: "itsspekkie") with
+        {
+            Platform = SpekkieTwitchBot.Systems.Chat.ChatPlatform.YouTube
+        };
+
+        string result = await CreateHandler().HandleCommand(cmd, CancellationToken.None);
+
+        Assert.Contains("only available for the broadcaster", result);
     }
 }

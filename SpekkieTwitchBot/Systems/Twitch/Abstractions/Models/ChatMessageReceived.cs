@@ -1,3 +1,5 @@
+using SpekkieTwitchBot.Systems.Chat;
+
 namespace SpekkieTwitchBot.Systems.Twitch.Abstractions.Models;
 
 public sealed record ChatMessageReceived(
@@ -7,6 +9,8 @@ public sealed record ChatMessageReceived(
     string Text,
     string? CustomRewardId)
 {
+    public ChatPlatform Platform { get; init; } = ChatPlatform.Twitch;
+
     /// <summary>Lowercase IRC login (the prefix name); stable key. <see cref="Username"/> is the display name.</summary>
     public string Login { get; init; } = "";
 

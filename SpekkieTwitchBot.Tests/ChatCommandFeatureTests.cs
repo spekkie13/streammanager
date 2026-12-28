@@ -23,7 +23,7 @@ public class ChatCommandFeatureTests
         _Permissions.Setup(p => p.IsAllowed(It.IsAny<string>(), It.IsAny<UserRole>())).Returns(true);
     }
 
-    private ChatCommandFeature CreateFeature() => new(_Chat.Object, _Text.Object, _General.Object, _Permissions.Object, _Log.Object);
+    private ChatCommandFeature CreateFeature() => new(new SpekkieTwitchBot.Systems.Chat.ChatGateway(_Chat.Object, Mock.Of<SpekkieTwitchBot.Systems.YouTube.IYouTubeChatSender>()), _Text.Object, _General.Object, _Permissions.Object, _Log.Object);
 
     private static ChatCommandReceived Cmd(string cmd, string args = "", UserRole role = UserRole.Viewer) =>
         new("mid", "uid", "user", role, cmd, args, $"!{cmd} {args}");

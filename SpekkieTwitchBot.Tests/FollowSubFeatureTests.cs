@@ -19,7 +19,7 @@ public class FollowSubFeatureTests
     private readonly Mock<Logger> _Logger = new(MockBehavior.Loose, null!);
 
     private FollowSubFeature CreateFeature() =>
-        new(_Chat.Object, _Api.Object, _Files.Object, _FileReader.Object, _Spotify.Object, _Logger.Object);
+        new(new SpekkieTwitchBot.Systems.Chat.ChatGateway(_Chat.Object, Mock.Of<SpekkieTwitchBot.Systems.YouTube.IYouTubeChatSender>()), _Api.Object, _Files.Object, _FileReader.Object, _Spotify.Object, _Logger.Object);
 
     private static SubHappened Sub(SubKind kind, string recipient = "viewer1", string? gifter = null,
         string tier = "1000", int? months = null) =>

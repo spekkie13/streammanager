@@ -114,9 +114,9 @@ public class SpotifyCommandHandler(
         spotifyFileWriter.WriteSongFile(nowPlaying.Title, nowPlaying.Artist);
     }
 
-    public async Task<string> HandlePlaySpecificSongCommand(string song, string username, CancellationToken cancellationToken = default)
+    public async Task<string> HandlePlaySpecificSongCommand(string song, string username, CancellationToken cancellationToken = default, bool verifiedBroadcaster = false)
     {
-        if (!await IsBroadcasterAsync(username, cancellationToken).ConfigureAwait(false))
+        if (!verifiedBroadcaster && !await IsBroadcasterAsync(username, cancellationToken).ConfigureAwait(false))
             return "This command is only available for the broadcaster.";
 
         bool success = await spotifyService.PlaySpecificSongAsync(song, cancellationToken);
@@ -126,9 +126,9 @@ public class SpotifyCommandHandler(
     // Answers with the same verdict as the health page, so chat and the dock can never disagree. It is
     // the only way to tell "Spotify is paused" from "Spotify is playing but the bot cannot see it" —
     // the private-session state, which otherwise just looks like an empty overlay.
-    public async Task<string> HandleSpotifyHealthCommand(string username, CancellationToken cancellationToken = default)
+    public async Task<string> HandleSpotifyHealthCommand(string username, CancellationToken cancellationToken = default, bool verifiedBroadcaster = false)
     {
-        if (!await IsBroadcasterAsync(username, cancellationToken).ConfigureAwait(false))
+        if (!verifiedBroadcaster && !await IsBroadcasterAsync(username, cancellationToken).ConfigureAwait(false))
             return "This command is only available for the broadcaster.";
 
         return await AnswerOrExcuseAsync(async () =>
@@ -162,7 +162,7 @@ public class SpotifyCommandHandler(
         }
 
         if (!_SongRequestedThisStream.Add(userId))
-            return $"@{username} You can only use !sr once per stream. Use the channel point reward to request more songs!";
+            return $"@{username} You can only use !sr once per stream. On Twitch, the channel point reward lets you request more songs!";
 
         string result = await spotifyService.AddSongToQueueAsync(input, ct);
         bool success = !result.Equals("Error", StringComparison.OrdinalIgnoreCase);

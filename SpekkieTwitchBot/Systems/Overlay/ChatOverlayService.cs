@@ -56,6 +56,7 @@ public sealed class ChatOverlayService(
         ChatOverlayMessage msg = new()
         {
             Id = e.MessageId,
+            Platform = e.Platform.ToString().ToLowerInvariant(),
             User = e.Username,
             Login = e.Login,
             UserId = e.UserId,
