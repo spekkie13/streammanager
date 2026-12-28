@@ -16,10 +16,10 @@ public sealed class ChatGateway(ITwitchChat twitch, IYouTubeChatSender youTube) 
         return youTube.SendAsync(text, optional: false, ct);
     }
 
-    public Task SendAsync(ChatPlatform platform, string message, CancellationToken ct = default) =>
+    public Task SendAsync(ChatPlatform platform, string message, CancellationToken ct = default, bool optional = false) =>
         platform == ChatPlatform.Twitch
             ? twitch.SendAsync(message, ct)
-            : youTube.SendAsync(message, optional: false, ct);
+            : youTube.SendAsync(message, optional, ct);
 
     // Neither platform should miss out because the other one failed. The YouTube sender never throws.
     public Task BroadcastAsync(string message, CancellationToken ct = default) =>

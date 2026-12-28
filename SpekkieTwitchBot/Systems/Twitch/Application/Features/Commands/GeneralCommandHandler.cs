@@ -73,9 +73,9 @@ public class GeneralCommandHandler(
 
             ["!war"]          = _ => Task.FromResult(clashCommandHandler.HandleSetWarStatsCommand(commandArgs)),
 
-            ["!giveaway"] = t => giveawayCommandHandler.HandleEnterCommand(command.UserId, username, t),
-            ["!enter"]    = t => giveawayCommandHandler.HandleEnterCommand(command.UserId, username, t),
-            ["!draw"]     = t => giveawayCommandHandler.HandleDrawCommand(commandArgs, command.Role, t),
+            ["!giveaway"] = t => giveawayCommandHandler.HandleEnterCommand(command.UserId, username, command.Platform, t),
+            ["!enter"]    = t => giveawayCommandHandler.HandleEnterCommand(command.UserId, username, command.Platform, t),
+            ["!draw"]     = t => giveawayCommandHandler.HandleDrawCommand(commandArgs, command.Role, command.Platform, t),
 
             ["!basereview"] = t => rewardCommandHandler.HandleBaseReviewCommand(command, t),
             ["!hydrate"]    = _ => Task.FromResult(rewardCommandHandler.HandleHydrateCommand(command)),

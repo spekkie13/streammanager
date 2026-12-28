@@ -67,7 +67,7 @@ public class GeneralCommandHandlerTests
     [InlineData("enter")]
     public async Task HandleCommand_GiveawayAndEnter_BothEnterTheCaller(string command)
     {
-        _Giveaway.Setup(g => g.HandleEnterCommand("uid", "viewer", It.IsAny<CancellationToken>()))
+        _Giveaway.Setup(g => g.HandleEnterCommand("uid", "viewer", SpekkieTwitchBot.Systems.Chat.ChatPlatform.Twitch, It.IsAny<CancellationToken>()))
                  .ReturnsAsync("entered");
 
         string result = await CreateHandler().HandleCommand(Cmd(command), CancellationToken.None);
@@ -78,7 +78,7 @@ public class GeneralCommandHandlerTests
     [Fact]
     public async Task HandleCommand_Draw_PassesArgsAndRole()
     {
-        _Giveaway.Setup(g => g.HandleDrawCommand("clear", UserRole.Viewer, It.IsAny<CancellationToken>()))
+        _Giveaway.Setup(g => g.HandleDrawCommand("clear", UserRole.Viewer, SpekkieTwitchBot.Systems.Chat.ChatPlatform.Twitch, It.IsAny<CancellationToken>()))
                  .ReturnsAsync("drawn");
 
         string result = await CreateHandler().HandleCommand(Cmd("draw", "clear"), CancellationToken.None);
