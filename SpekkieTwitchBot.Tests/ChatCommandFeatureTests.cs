@@ -84,6 +84,18 @@ public class ChatCommandFeatureTests
     }
 
     [Fact]
+    public async Task OnCommand_EmptyReply_SendsNothing()
+    {
+        _Text.Setup(t => t.GetTextCommands()).Returns([]);
+        _General.Setup(g => g.HandleCommand(It.IsAny<ChatCommandReceived>(), It.IsAny<CancellationToken>())).ReturnsAsync("");
+
+        await CreateFeature().OnCommandAsync(Cmd("enter"), CancellationToken.None);
+
+        _General.Verify(g => g.HandleCommand(It.IsAny<ChatCommandReceived>(), It.IsAny<CancellationToken>()), Times.Once);
+        _Chat.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task OnCommand_KnownTextCommand_UsesTextHandler()
     {
         _Text.Setup(t => t.GetTextCommands())
