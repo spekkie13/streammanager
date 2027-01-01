@@ -12,11 +12,15 @@ public class GiveawayCommandHandlerTests : IDisposable
     private readonly string _path = Path.Combine(Path.GetTempPath(), $"giveaway-{Guid.NewGuid():N}.json");
 
     private readonly Mock<IChatGateway> _chat = new();
+    private readonly Mock<IFeatureFlagService> _flags = new();
     private readonly Logger _log = new Mock<Logger>(MockBehavior.Loose, null!).Object;
+
+    public GiveawayCommandHandlerTests() =>
+        _flags.Setup(f => f.IsEnabled("Giveaway")).Returns(true);
 
     // Every call builds a fresh service on the same file, as after a bot restart.
     private GiveawayCommandHandler Create() =>
-        new(new GiveawayService(_log, _path), _chat.Object, _log);
+        new(new GiveawayService(_log, _path), _chat.Object, _flags.Object, _log);
 
     private static Task<string> Enter(GiveawayCommandHandler h, string id, string name,
         ChatPlatform platform = ChatPlatform.Twitch) =>
@@ -133,6 +137,24 @@ public class GiveawayCommandHandlerTests : IDisposable
 
         Assert.Contains("Usage", await Draw(handler, "claer"));
         Assert.Contains("@alice", await Draw(handler));
+    }
+
+    [Fact]
+    public async Task FlagOff_IgnoresCommandsAndKeepsEntries()
+    {
+        GiveawayCommandHandler handler = Create();
+        await Enter(handler, "1", "alice");
+        _chat.Invocations.Clear();
+
+        _flags.Setup(f => f.IsEnabled("Giveaway")).Returns(false);
+        Assert.Empty(await Enter(handler, "2", "bob"));
+        Assert.Empty(await Draw(handler));
+        Assert.Empty(await Draw(handler, "clear"));
+        _chat.VerifyNoOtherCalls();
+
+        _flags.Setup(f => f.IsEnabled("Giveaway")).Returns(true);
+        Assert.Contains("@alice", await Draw(handler));
+        Assert.Contains("Nobody", await Draw(handler));
     }
 
     [Fact]

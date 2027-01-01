@@ -67,6 +67,9 @@ public sealed class ChatCommandFeature(
                 ? text.HandleCommand(e)
                 : await general.HandleCommand(e, cancellationToken);
 
+            // Handlers return nothing when their feature is switched off in features.json.
+            if (string.IsNullOrWhiteSpace(reply)) return;
+
             // Every YouTube message costs API quota; don't spend it on typos and other bots' commands.
             if (e.Platform == ChatPlatform.YouTube && reply == GeneralCommandHandler.UnknownCommand) return;
 

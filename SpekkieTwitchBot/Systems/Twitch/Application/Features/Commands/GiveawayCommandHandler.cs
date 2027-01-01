@@ -7,10 +7,12 @@ using SpekkieTwitchBot.Systems.Twitch.Models.Giveaway;
 
 namespace SpekkieTwitchBot.Systems.Twitch.Application.Features.Commands;
 
-public class GiveawayCommandHandler(GiveawayService giveaway, IChatGateway chat, Logger log) : IGiveawayCommandHandler
+public class GiveawayCommandHandler(GiveawayService giveaway, IChatGateway chat, IFeatureFlagService featureFlags, Logger log) : IGiveawayCommandHandler
 {
     public async Task<string> HandleEnterCommand(string userId, string username, ChatPlatform platform, CancellationToken ct)
     {
+        if (!featureFlags.IsEnabled("Giveaway")) return "";
+
         (bool added, int count) = await giveaway.EnterAsync(new GiveawayEntry(userId, username, DateTimeOffset.UtcNow), ct);
 
         // Not repeated in the other chat: anyone could burn through the YouTube quota by spamming !enter.
@@ -26,6 +28,8 @@ public class GiveawayCommandHandler(GiveawayService giveaway, IChatGateway chat,
 
     public async Task<string> HandleDrawCommand(string commandArgs, UserRole role, ChatPlatform platform, CancellationToken ct)
     {
+        if (!featureFlags.IsEnabled("Giveaway")) return "";
+
         // Enforced here so CommandPermissions.json can never open the draw to everyone.
         if (role < UserRole.Moderator)
             return "Only moderators can draw a giveaway winner.";

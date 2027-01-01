@@ -11,7 +11,8 @@ Services aan- en uitzetten zonder de bot te herstarten, door een JSON-bestand te
 ```json
 {
   "Marathon": true,
-  "War": true
+  "War": true,
+  "Giveaway": true
 }
 ```
 
@@ -40,6 +41,7 @@ featureFlags.IsEnabled("Marathon") // true of false
 |---|---|---|
 | `Marathon` | `MarathonTimerFeature` | Events worden genegeerd; timer zelf blijft draaien |
 | `War` | `WarService` | Fetch-cyclus slaat verwerking over; OBS-overlay ongewijzigd |
+| `Giveaway` | `GiveawayCommandHandler` | `!enter`, `!giveaway` en `!draw` worden genegeerd zonder antwoord; bestaande deelnemers blijven bewaard |
 
 Meer flags kunnen later worden toegevoegd zonder wijzigingen aan `FeatureFlagService` zelf.
 
